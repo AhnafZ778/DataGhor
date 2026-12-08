@@ -1,3 +1,2 @@
-export default function Workspace() {
-  return <h1>Partners & corrections</h1>;
-}
+import PartnerWorkspace from "@/features/partner-corrections/workspace";
+export default PartnerWorkspace;

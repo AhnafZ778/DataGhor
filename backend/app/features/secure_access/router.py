@@ -8,10 +8,12 @@ from sqlalchemy import select
 from app.core.access import Db, Registry, subject_for_actor, tenant
 from app.core.auth import CurrentActor
 from app.core.contracts import Purpose, RecordRef, Role
+from app.features.secure_access.access_keys import router as approval
 from app.features.storage_retention.models import LinkedRecord
 from app.features.storage_retention.services import utcnow
 
 router = APIRouter(prefix="/secure-access", tags=["Secure access"])
+router.include_router(approval)
 
 
 class MaskValue(BaseModel):

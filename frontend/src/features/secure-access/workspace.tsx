@@ -8,7 +8,56 @@ import { Empty, Feedback, Field, Panel, PurposeOptions, useAction, useRead } fro
 import { useSession } from "@/components/session";
 
 const base = "/secure-access";
+type Application = { company_id: string; company_name: string; state: string; trade_license: string; registration_number: string; officer_email: string };
+type KeyList = { approval: string; paid: boolean; plan?: string; keys: { id: string; hint: string; revoked: boolean }[] };
 type RecordRow = { id: string; name: string; subject_id: string; masked: string[] };
+
+function Approval() {
+  const result = useRead<Application[]>(base + "/applications", true);
+  const action = useAction(result.reload);
+  return <Panel title="Trade-license review">
+    <Feedback error={result.error} loading={result.loading} />
+    <Feedback {...action} />
+    {result.data?.length === 0 && <Empty>No company applications.</Empty>}
+    {result.data?.map((row) => <div className="feature-row" key={row.company_id}>
+      <div className="row-actions"><h3>{row.company_name}</h3><span className="status-label">{row.state}</span></div>
+      <p>Trade license {row.trade_license} · TIN or BIN {row.registration_number}</p>
+      <p>Officer {row.officer_email}</p>
+      {row.state === "pending" && <div><button className="data-button" disabled={action.busy} onClick={() => void action.run(
+        () => request(base + "/applications/" + row.company_id + "/approve", { method: "PUT" }), "Trade-license approval recorded.",
+      )}>Approve verified trade license</button></div>}
+    </div>)}
+  </Panel>;
+}
+
+function Keys() {
+  const result = useRead<KeyList>(base + "/keys", true);
+  const action = useAction(result.reload);
+  const [key, setKey] = useState("");
+  return <Panel title="Company API keys">
+    <Feedback error={result.error} loading={result.loading} />
+    <Feedback {...action} />
+    {result.data && <>
+      <p>Trade license {result.data.approval} · {result.data.paid ? "Stripe Sandbox payment verified" : "Awaiting verified sandbox payment"}</p>
+      <div className="row-actions">
+        <button className="data-button" disabled={action.busy || result.data.approval !== "approved" || !result.data.paid}
+          onClick={() => void action.run(async () => {
+            const response = await request<{ key: string }>(base + "/keys", { method: "POST" });
+            setKey(response.key);
+          }, "API key issued.")}>Issue API key</button>
+        <button className="data-button secondary" onClick={result.reload}>Refresh status</button>
+        <Link href="/partner-corrections" className="data-link secondary">Sandbox billing</Link>
+      </div>
+      {key && <div className="alert"><p>Copy the new key now. The workspace will only show its last eight characters later.</p><code className="code-value">{key}</code></div>}
+      {result.data.keys.map((row) => <div className="feature-row" key={row.id}>
+        <div className="row-actions"><code>…{row.hint}</code><span className="status-label">{row.revoked ? "Revoked" : "Active"}</span>
+          {!row.revoked && <button className="data-button danger" disabled={action.busy}
+            onClick={() => void action.run(() => request(base + "/keys/" + row.id, { method: "DELETE" }), "API key revoked.")}>Revoke</button>}
+        </div>
+      </div>)}
+    </>}
+  </Panel>;
+}
 
 function Vault() {
   const result = useRead<RecordRow[]>(base + "/vault", true);
@@ -49,6 +98,8 @@ export default function SecureWorkspace() {
     <div className="feature-stack" key={actor?.actor_id}>
       {loading && <Feedback loading />}
       {!loading && !role && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
+      {role === "system_admin" && <Approval />}
+      {role === "company_developer" && <Keys />}
       {(role === "company_developer" || role === "compliance_officer") && <Vault />}
       {role === "partner_vendor" && <Empty>Open Partners & corrections to view the partner inbox.</Empty>}
     </div>
