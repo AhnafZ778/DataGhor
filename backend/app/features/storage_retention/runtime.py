@@ -1,10 +1,11 @@
 
 
 from app.core.contracts import Services
+from app.features.storage_retention.services import StorageService, sync_due
 
 
 def register(services: Services) -> None:
-    pass
+    services.storage_retention = StorageService()
 
 
 def seed() -> None:
@@ -12,4 +13,4 @@ def seed() -> None:
 
 
 def work_once(services: Services) -> int:
-    return 0
+    return sync_due()

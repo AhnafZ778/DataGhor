@@ -1,3 +1,5 @@
-export default function Workspace() {
-  return <h1>Storage & retention</h1>;
+import { StorageWorkspace } from "@/features/storage-retention/workspace";
+
+export default function StorageRetentionPage() {
+  return <StorageWorkspace />;
 }
