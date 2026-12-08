@@ -1,0 +1,21 @@
+name: Project checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare local demo configuration
+        run: python3 scripts/setup-demo.py
+      - name: Build and start demo
+        run: docker compose up --build --wait
+      - name: Check tests and lint
+        run: ./scripts/check-demo.sh
+      - name: Report service logs on failure
+        if: failure()
+        run: docker compose logs --tail=80

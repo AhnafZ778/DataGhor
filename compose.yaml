@@ -1,0 +1,99 @@
+name: dataghor-course
+
+x-backend: &backend
+  build: ./backend
+  environment:
+    DATAGHOR_DEMO_MODE: ${DATAGHOR_DEMO_MODE:-false}
+    DATAGHOR_SECURE_COOKIES: ${DATAGHOR_SECURE_COOKIES:-false}
+    DATAGHOR_MAIN_DB: postgresql+psycopg://dataghor:${DATAGHOR_POSTGRES_PASSWORD:?Run python3 scripts/setup-demo.py}@main-db:5432/dataghor
+    DATAGHOR_DHAKA_DB: postgresql+psycopg://dataghor:${DATAGHOR_POSTGRES_PASSWORD:?Run python3 scripts/setup-demo.py}@dhaka-db:5432/dataghor
+    DATAGHOR_REDIS_URL: redis://redis:6379/0
+    DATAGHOR_SESSION_SECRET: ${DATAGHOR_SESSION_SECRET:?Run python3 scripts/setup-demo.py}
+    DATAGHOR_BACKUP_KEY: ${DATAGHOR_BACKUP_KEY:?Run python3 scripts/setup-demo.py}
+    DATAGHOR_VAULT_KEY: ${DATAGHOR_VAULT_KEY:?Run python3 scripts/setup-demo.py}
+    DATAGHOR_PUBLIC_ORIGIN: ${DATAGHOR_PUBLIC_ORIGIN:-http://localhost:3000}
+    DATAGHOR_SCAN_CONNECTIONS: ${DATAGHOR_SCAN_CONNECTIONS:-}
+    STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+    STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    STRIPE_PRICE_STARTUP: ${STRIPE_PRICE_STARTUP:-}
+    STRIPE_PRICE_GROWTH: ${STRIPE_PRICE_GROWTH:-}
+    STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-}
+    DATAGHOR_OPENROUTER_MODEL: ${DATAGHOR_OPENROUTER_MODEL:-openai/gpt-4o-mini}
+    DATAGHOR_SMTP_HOST: ${DATAGHOR_SMTP_HOST:-}
+    DATAGHOR_SMTP_PORT: ${DATAGHOR_SMTP_PORT:-465}
+    DATAGHOR_SMTP_USERNAME: ${DATAGHOR_SMTP_USERNAME:-}
+    DATAGHOR_SMTP_PASSWORD: ${DATAGHOR_SMTP_PASSWORD:-}
+    DATAGHOR_SMTP_FROM: ${DATAGHOR_SMTP_FROM:-}
+    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    DATAGHOR_RECEIPT_KEY: ${DATAGHOR_RECEIPT_KEY:?Run python3 scripts/setup-demo.py}
+  depends_on:
+    main-db:
+      condition: service_healthy
+    dhaka-db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+x-db: &db
+  image: postgres:17-alpine
+  environment:
+    POSTGRES_DB: dataghor
+    POSTGRES_USER: dataghor
+    POSTGRES_PASSWORD: ${DATAGHOR_POSTGRES_PASSWORD:?Run python3 scripts/setup-demo.py}
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U dataghor -d dataghor"]
+    interval: 3s
+    timeout: 3s
+    retries: 15
+
+services:
+  main-db:
+    <<: *db
+    volumes:
+      - main-data:/var/lib/postgresql/data
+  dhaka-db:
+    <<: *db
+    volumes:
+      - dhaka-data:/var/lib/postgresql/data
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+  api:
+    <<: *backend
+    command:
+      - sh
+      - -ec
+      - |
+        python -m app.manage migrate
+        if [ "$$DATAGHOR_DEMO_MODE" = true ]; then python -m app.manage seed; fi
+        exec uvicorn app.main:app --host 0.0.0.0
+    ports:
+      - "127.0.0.1:${DATAGHOR_API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.manage", "worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_API_ORIGIN: http://api:8000
+    ports:
+      - "127.0.0.1:${DATAGHOR_WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  main-data:
+  dhaka-data:
