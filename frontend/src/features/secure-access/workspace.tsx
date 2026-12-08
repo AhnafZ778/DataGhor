@@ -11,6 +11,7 @@ const base = "/secure-access";
 type Application = { company_id: string; company_name: string; state: string; trade_license: string; registration_number: string; officer_email: string };
 type KeyList = { approval: string; paid: boolean; plan?: string; keys: { id: string; hint: string; revoked: boolean }[] };
 type RecordRow = { id: string; name: string; subject_id: string; masked: string[] };
+type SubjectRow = { id: string; label: string };
 
 function Approval() {
   const result = useRead<Application[]>(base + "/applications", true);
@@ -90,6 +91,30 @@ function Vault() {
   </Panel>;
 }
 
+function PermissionCheck() {
+  const result = useRead<SubjectRow[]>("/storage-retention/subjects", true);
+  const action = useAction();
+  const [answer, setAnswer] = useState<string>();
+  return <Panel title="Live permission check">
+    <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
+    {result.data?.length === 0 && <Empty>No linked customers to check.</Empty>}
+    {result.data && result.data.length > 0 && <form className="data-form cols" onSubmit={(event) => {
+      event.preventDefault();
+      setAnswer(undefined);
+      const body = Object.fromEntries(new FormData(event.currentTarget));
+      void action.run(async () => {
+        const checked = await request<{ allowed: boolean }>(base + "/permission-preview", { method: "POST", body: JSON.stringify(body) });
+        setAnswer(checked.allowed ? "Allowed · Current customer permission permits this action." : "Blocked · The customer has not granted this permission.");
+      });
+    }}>
+      <Field label="Customer"><select name="subject_id">{result.data.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}</select></Field>
+      <Field label="Purpose"><select name="purpose"><PurposeOptions /></select></Field>
+      <div><button className="data-button" disabled={action.busy}>Check permission</button></div>
+    </form>}
+    <Feedback message={answer} />
+  </Panel>;
+}
+
 export default function SecureWorkspace() {
   const { actor, loading } = useSession();
   const role = actor?.role;
@@ -100,7 +125,7 @@ export default function SecureWorkspace() {
       {!loading && !role && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
       {role === "system_admin" && <Approval />}
       {role === "company_developer" && <Keys />}
-      {(role === "company_developer" || role === "compliance_officer") && <Vault />}
+      {(role === "company_developer" || role === "compliance_officer") && <><Vault /><PermissionCheck /></>}
       {role === "partner_vendor" && <Empty>Open Partners & corrections to view the partner inbox.</Empty>}
     </div>
   </>;
