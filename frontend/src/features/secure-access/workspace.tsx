@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import { request } from "@/components/api";
-import { Empty, Feedback, Field, Panel, PurposeOptions, useAction, useRead } from "@/components/feature";
+import { dhakaTime, Empty, Feedback, Field, Panel, PurposeOptions, useAction, useRead } from "@/components/feature";
 import { useSession } from "@/components/session";
 
 const base = "/secure-access";
@@ -12,6 +12,7 @@ type Application = { company_id: string; company_name: string; state: string; tr
 type KeyList = { approval: string; paid: boolean; plan?: string; keys: { id: string; hint: string; revoked: boolean }[] };
 type RecordRow = { id: string; name: string; subject_id: string; masked: string[] };
 type SubjectRow = { id: string; label: string };
+type ExportRow = { id: string; state: string; created_at: string };
 
 function Approval() {
   const result = useRead<Application[]>(base + "/applications", true);
@@ -115,6 +116,30 @@ function PermissionCheck() {
   </Panel>;
 }
 
+function Exports({ customer }: { customer: boolean }) {
+  const result = useRead<ExportRow[]>(base + "/exports", true);
+  const action = useAction(result.reload);
+  return <Panel title={customer ? "Download my data" : "Data export review"}>
+    <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
+    {customer && <div><button className="data-button" disabled={action.busy}
+      onClick={() => void action.run(() => request(base + "/exports", { method: "POST" }), "Export request created.")}>Request PDF and JSON</button></div>}
+    {result.data?.length === 0 && <Empty>No data exports requested.</Empty>}
+    {result.data?.map((row) => <article className="feature-row" key={row.id}>
+      <div className="row-actions"><h3>Requested {dhakaTime(row.created_at)}</h3><span className="status-label">{row.state.replace("_", " ")}</span></div>
+      {customer && (row.state === "ready" || row.state === "approved") && <div className="row-actions">
+        {["pdf", "json"].map((format) => <a key={format} href={"/api/v1" + base + "/exports/" + row.id + "/" + format} className="data-link secondary" download>
+          Download {format.toUpperCase()}
+        </a>)}
+      </div>}
+      {!customer && row.state === "pending_review" && <div className="row-actions">
+        {[true, false].map((approve) => <button key={String(approve)} className={"data-button" + (approve ? "" : " danger")}
+          disabled={action.busy} onClick={() => void action.run(() => request(base + "/exports/" + row.id + "/review",
+            { method: "PUT", body: JSON.stringify({ approve }) }), "Export decision saved.")}>{approve ? "Approve release" : "Refuse release"}</button>)}
+      </div>}
+    </article>)}
+  </Panel>;
+}
+
 export default function SecureWorkspace() {
   const { actor, loading } = useSession();
   const role = actor?.role;
@@ -126,6 +151,7 @@ export default function SecureWorkspace() {
       {role === "system_admin" && <Approval />}
       {role === "company_developer" && <Keys />}
       {(role === "company_developer" || role === "compliance_officer") && <><Vault /><PermissionCheck /></>}
+      {(role === "compliance_officer" || role === "customer") && <Exports customer={role === "customer"} />}
       {role === "partner_vendor" && <Empty>Open Partners & corrections to view the partner inbox.</Empty>}
     </div>
   </>;
