@@ -11,6 +11,7 @@ export default function Overview() {
       <header className="page-heading">
         <h1>Data protection workspace</h1>
         <p>Monitor consent and restricted storage, and respond to customer data requests.</p>
+        <div className="row-actions"><Link href="/sign-in" className="data-link">Sign in or register</Link></div>
       </header>
       <section aria-label="Privacy workspaces" className="workspace-grid">
         {workspaces.map(({ href, label, detail }, index) => {

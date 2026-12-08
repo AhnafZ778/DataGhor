@@ -56,7 +56,7 @@ export function Shell({ children }: { children: ReactNode }) {
               <option value="">Choose a demo role</option>
               {Object.entries(roles).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
             </select>
-          </label> : actor ? <button className="data-button secondary" onClick={() => void changeRole("")}>Sign out</button> : null}
+          </label> : actor ? <button className="data-button secondary" onClick={() => void changeRole("")}>Sign out</button> : <Link href="/sign-in" className="data-link secondary">Sign in</Link>}
         </header>
         <main className="main-content" id="main-content" tabIndex={-1}>
           {error && <p className="alert error" role="alert">{error}</p>}
