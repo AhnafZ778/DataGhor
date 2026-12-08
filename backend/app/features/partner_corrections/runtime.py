@@ -6,6 +6,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.contracts import (
+    CorrectionDecision,
+    PartnerNotice,
     Recipient,
     Services,
     SubscriptionStatus,
@@ -14,7 +16,9 @@ from app.core.db import sessions
 from app.core.demo import COMPANY_ID, DEMO_PARTNER_ID
 from app.features.partner_corrections.models import (
     Checkout,
+    Correction,
     Disclosure,
+    Notice,
     Partner,
 )
 
@@ -30,9 +34,29 @@ def recipients(db: Session, company_id: UUID, subject_id: UUID) -> list[Recipien
 
 
 class PartnerService:
+    def get_correction_decision(self, company_id: UUID, request_id: UUID) -> CorrectionDecision | None:
+        with sessions("main")() as db:
+            row = db.scalar(select(Correction).where(Correction.company_id == company_id, Correction.id == request_id))
+            if row is None:
+                return None
+            return CorrectionDecision(
+                subject_id=row.subject_id, status=row.status,
+                refusal_reason=row.refusal_reason, corrected_at=row.corrected_at,
+            )
+
     def get_recipients(self, company_id: UUID, subject_id: UUID) -> list[Recipient]:
         with sessions("main")() as db:
             return recipients(db, company_id, subject_id)
+
+    def enqueue_partner_notice(self, main_session: Session, notice: PartnerNotice) -> None:
+        main_session.execute(insert(Notice).values(
+            **notice.model_dump(), delivered_at=datetime.now(UTC),
+        ).on_conflict_do_nothing(index_elements=["action_id", "partner_id"]))
+
+    def partner_acknowledged(self, notice: PartnerNotice) -> bool:
+        with sessions("main")() as db:
+            row = db.get(Notice, (notice.action_id, notice.partner_id))
+            return bool(row and row.company_id == notice.company_id and row.acknowledged_at)
 
     def get_subscription_status(self, company_id: UUID) -> SubscriptionStatus:
         with sessions("main")() as db:

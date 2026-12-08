@@ -15,11 +15,13 @@ from app.core.config import settings
 from app.core.contracts import Category, Purpose, Role
 from app.features.catalog_consent.models import Account, Consent
 from app.features.partner_corrections.billing import router as billing
-from app.features.partner_corrections.models import Disclosure, Partner
+from app.features.partner_corrections.corrections import router as correction
+from app.features.partner_corrections.models import Correction, Disclosure, Notice, Partner
 from app.features.storage_retention.services import read_key, seal_payload
 
 router = APIRouter(prefix="/partner-corrections", tags=["Partners and corrections"])
 router.include_router(billing)
+router.include_router(correction)
 
 
 class PartnerName(BaseModel):
@@ -144,6 +146,38 @@ def disclosures(actor: CurrentActor, db: Db) -> list[dict]:
                 ))
         result.append(entry)
     return result
+
+
+@router.get("/notices")
+def partner_inbox(actor: CurrentActor, db: Db) -> list[dict]:
+    company = tenant(actor, Role.PARTNER_VENDOR)
+    rows = db.scalars(select(Notice).where(
+        Notice.company_id == company, Notice.partner_id == actor.partner_id,
+    ).order_by(Notice.delivered_at.desc()).limit(100))
+    result = []
+    for row in rows:
+        correction = db.get(Correction, row.action_id) if row.action_type == "correction" else None
+        result.append({
+            "action_id": row.action_id, "action_type": row.action_type,
+            "customer_reference": row.subject_id, "delivered_at": row.delivered_at,
+            "acknowledged_at": row.acknowledged_at, "field": correction.field if correction else None,
+            "corrected_value": correction.proposed_value if correction else None,
+        })
+    return result
+
+
+@router.put("/notices/{action_id}/acknowledge")
+def acknowledge(action_id: UUID, actor: CurrentActor, db: Db) -> dict:
+    company = tenant(actor, Role.PARTNER_VENDOR)
+    with db.begin():
+        row = db.scalar(select(Notice).where(
+            Notice.company_id == company, Notice.partner_id == actor.partner_id, Notice.action_id == action_id,
+        ).with_for_update())
+        if row is None:
+            raise HTTPException(404, "No action was assigned to your partner account.")
+        if row.acknowledged_at is None:
+            row.acknowledged_at = datetime.now(UTC)
+        return {"acknowledged_at": row.acknowledged_at}
 
 
 @router.post("/findings/{finding_id}/explain")

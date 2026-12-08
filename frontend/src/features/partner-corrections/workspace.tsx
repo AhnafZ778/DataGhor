@@ -6,12 +6,13 @@ import { request } from "@/components/api";
 import { dhakaTime, Empty, Feedback, Field, Panel, PurposeOptions, useAction, useRead } from "@/components/feature";
 import { useSession } from "@/components/session";
 
-const base = "/partner-corrections";
+import { base, Corrections } from "./corrections";
 
 type Partner = { id: string; name: string; state: string };
 type Subject = { id: string; label: string };
 type Disclosure = { id: string; partner: string; purpose: string; customer_reference: string;
                     shared_at: string; shared_fields?: Record<string, string | null> };
+type Notice = { action_id: string; action_type: string; customer_reference: string; delivered_at: string; acknowledged_at: string | null; field?: string; corrected_value?: string };
 type Billing = { approval: string; sandbox: boolean; paid: boolean; configured: boolean; plan: string | null;
                  plans: { id: string; amount_bdt: number }[] };
 
@@ -96,8 +97,24 @@ function Sharing({ officer }: { officer: boolean }) {
 }
 
 function Inbox() {
+  const result = useRead<Notice[]>(base + "/notices", true);
   const disclosures = useRead<Disclosure[]>(base + "/disclosures", true);
+  const action = useAction(result.reload);
   return <>
+    <Panel title="Partner inbox">
+      <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
+      {result.data?.length === 0 && <Empty>No correction or deletion notices assigned.</Empty>}
+      {result.data?.map((row) => <article className="feature-row" key={row.action_id}>
+        <h3>{row.action_type === "correction" ? "Correction notice" : "Deletion notice"}</h3>
+        <p>Customer reference <code>{row.customer_reference}</code></p>
+        <p>Received {dhakaTime(row.delivered_at)}</p>
+        {row.corrected_value && <p>Corrected {row.field} · {row.corrected_value}</p>}
+        {row.acknowledged_at ? <p>Acknowledged {dhakaTime(row.acknowledged_at)}</p> :
+          <div><button className="data-button" disabled={action.busy} onClick={() => void action.run(
+            () => request(base + "/notices/" + row.action_id + "/acknowledge", { method: "PUT" }), "Acknowledgment recorded.",
+          )}>Acknowledge completed change</button></div>}
+      </article>)}
+    </Panel>
     <Panel title="Received disclosures"><Feedback error={disclosures.error} loading={disclosures.loading} />
       {disclosures.data?.length === 0 && <Empty>No available disclosures.</Empty>}
       {disclosures.data?.map((row) => <div className="feature-row" key={row.id}>
@@ -120,6 +137,7 @@ export default function PartnerWorkspace() {
       {!loading && !role && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
       {role === "company_developer" && <BillingPanel />}
       {(role === "company_developer" || role === "compliance_officer") && <Sharing officer={role === "compliance_officer"} />}
+      {(role === "compliance_officer" || role === "customer") && <Corrections customer={role === "customer"} />}
       {role === "partner_vendor" && <Inbox />}
       {role === "system_admin" && <Panel title="Company approval"><div><Link href="/secure-access" className="data-link">Review trade licenses</Link></div></Panel>}
     </div>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { request } from "@/components/api";
-import { Empty, Feedback, Panel, useAction, useRead } from "@/components/feature";
+import { Empty, Feedback, Field, Panel, useAction, useRead } from "@/components/feature";
 import { useSession } from "@/components/session";
 
 const catalog = "/catalog-consent";
@@ -17,6 +17,8 @@ const labels = {
 type Permission = { purpose: keyof typeof labels.en; granted: boolean; updated_at?: string };
 type Finding = { id: string; source: string; column_label: string; column_type: string; indicators: string[]; suggested_category: string; reviewed_category?: string };
 type Explanation = { category: string; explanation: string; source: string };
+type Dispute = { correction_id: string; status: string; reason: string; authority_requested: boolean; authority_reference: string | null };
+type Correction = { id: string; status: string; refusal_reason?: string; field: string };
 
 function Scan({ officer }: { officer: boolean }) {
   const result = useRead<Finding[]>(catalog + "/findings", true);
@@ -98,6 +100,39 @@ function Permissions() {
   </Panel>;
 }
 
+function Disputes({ customer }: { customer: boolean }) {
+  const disputes = useRead<Dispute[]>(catalog + "/disputes", true);
+  const corrections = useRead<Correction[]>(partners + "/corrections", customer);
+  const action = useAction(disputes.reload);
+  const refused = corrections.data?.filter((row) => row.status === "refused" && !disputes.data?.some((item) => item.correction_id === row.id));
+  return <Panel title={customer ? "Refused corrections and disputes" : "Disputed records"}>
+    <Feedback error={disputes.error || corrections.error} loading={disputes.loading} />
+    <Feedback {...action} />
+    {disputes.data?.length === 0 && !refused?.length && <Empty>No disputes to review.</Empty>}
+    {refused?.map((row) => <article className="feature-row" key={row.id}>
+      <h3>Refused {row.field} correction</h3><p>{row.refusal_reason}</p>
+      <div><button className="data-button" disabled={action.busy} onClick={() => void action.run(
+        () => request(catalog + "/disputes/" + row.id, { method: "PUT", body: JSON.stringify({ notify_authority: true }) }),
+        "Record marked disputed. Authority notification requested.",
+      )}>Dispute and request Authority notice</button></div>
+    </article>)}
+    {disputes.data?.map((row) => <article className="feature-row" key={row.correction_id}>
+      <h3>{row.status}</h3><p>{row.reason}</p>
+      <p>{row.authority_reference ? "Authority reference " + row.authority_reference : row.authority_requested ? "Authority notification requested" : "No Authority notification requested"}</p>
+      {!customer && row.authority_requested && !row.authority_reference && <form className="data-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const reference = new FormData(event.currentTarget).get("reference");
+          void action.run(() => request(catalog + "/disputes/" + row.correction_id + "/authority",
+            { method: "PUT", body: JSON.stringify({ reference }) }), "Authority reference recorded.");
+        }}>
+        <Field label="Authority report reference"><input name="reference" minLength={4} maxLength={120} required /></Field>
+        <div><button className="data-button secondary" disabled={action.busy}>Record notification</button></div>
+      </form>}
+    </article>)}
+  </Panel>;
+}
+
 export default function CatalogWorkspace() {
   const { actor, loading } = useSession();
   const customer = actor?.role === "customer";
@@ -111,6 +146,7 @@ export default function CatalogWorkspace() {
       {!loading && !actor && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
       {customer && <Permissions />}
       {(officer || developer) && <Scan officer={officer} />}
+      {(officer || customer) && <Disputes customer={customer} />}
       {actor && !customer && !officer && !developer && <Empty>This workspace serves customers, compliance officers, and company developers.</Empty>}
     </div>
   </>;
