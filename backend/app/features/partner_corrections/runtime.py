@@ -2,18 +2,38 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from app.core.contracts import (
+    Recipient,
     Services,
     SubscriptionStatus,
 )
 from app.core.db import sessions
+from app.core.demo import COMPANY_ID, DEMO_PARTNER_ID
 from app.features.partner_corrections.models import (
     Checkout,
+    Disclosure,
+    Partner,
 )
 
 
+def recipients(db: Session, company_id: UUID, subject_id: UUID) -> list[Recipient]:
+    rows = db.execute(select(Partner.id, Partner.name).join(
+        Disclosure, Partner.id == Disclosure.partner_id,
+    ).where(
+        Disclosure.company_id == company_id, Disclosure.subject_id == subject_id,
+        Partner.company_id == company_id,
+    ).distinct().order_by(Partner.name))
+    return [Recipient(partner_id=id, name=name) for id, name in rows]
+
+
 class PartnerService:
+    def get_recipients(self, company_id: UUID, subject_id: UUID) -> list[Recipient]:
+        with sessions("main")() as db:
+            return recipients(db, company_id, subject_id)
+
     def get_subscription_status(self, company_id: UUID) -> SubscriptionStatus:
         with sessions("main")() as db:
             payment = db.scalar(select(Checkout).where(
@@ -28,4 +48,7 @@ def register(services: Services) -> None:
 
 
 def seed() -> None:
-    pass
+    with sessions("main").begin() as db:
+        db.execute(insert(Partner).values(
+            id=DEMO_PARTNER_ID, company_id=COMPANY_ID, name="Padma Courier (demo)", state="active",
+        ).on_conflict_do_nothing())

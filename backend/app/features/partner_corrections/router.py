@@ -1,7 +1,135 @@
+import json
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 
+from app.core.access import Db, subject_for_actor, tenant
+from app.core.auth import CurrentActor
+from app.core.contracts import Purpose, Role
+from app.features.catalog_consent.models import Account, Consent
 from app.features.partner_corrections.billing import router as billing
+from app.features.partner_corrections.models import Disclosure, Partner
+from app.features.storage_retention.services import read_key, seal_payload
 
 router = APIRouter(prefix="/partner-corrections", tags=["Partners and corrections"])
 router.include_router(billing)
+
+
+class PartnerName(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+
+
+class SharingState(BaseModel):
+    state: Literal["active", "paused", "blocked"]
+
+
+class Share(BaseModel):
+    subject_id: UUID
+    purpose: Purpose
+
+
+def partner_view(partner: Partner) -> dict:
+    return {"id": partner.id, "name": partner.name, "state": partner.state}
+
+
+def company_partner(db: Db, company: UUID, partner_id: UUID, *, lock: bool = False) -> Partner:
+    query = select(Partner).where(Partner.company_id == company, Partner.id == partner_id)
+    partner = db.scalar(query.with_for_update() if lock else query)
+    if partner is None:
+        raise HTTPException(404, "Partner not found.")
+    return partner
+
+
+@router.get("/partners")
+def partners(actor: CurrentActor, db: Db) -> list[dict]:
+    company = tenant(actor, Role.COMPLIANCE_OFFICER, Role.COMPANY_DEVELOPER)
+    return [partner_view(row) for row in db.scalars(select(Partner).where(
+        Partner.company_id == company,
+    ).order_by(Partner.name).limit(100))]
+
+
+@router.post("/partners", status_code=201)
+def add_partner(body: PartnerName, actor: CurrentActor, db: Db) -> dict:
+    company = tenant(actor, Role.COMPLIANCE_OFFICER)
+    name = body.name.strip()
+    if len(name) < 2:
+        raise HTTPException(422, "Enter the partner's name.")
+    with db.begin():
+        partner = Partner(id=uuid4(), company_id=company, name=name, state="active")
+        db.add(partner)
+    return partner_view(partner)
+
+
+@router.put("/partners/{partner_id}")
+def set_sharing(partner_id: UUID, body: SharingState, actor: CurrentActor, db: Db) -> dict:
+    company = tenant(actor, Role.COMPLIANCE_OFFICER)
+    with db.begin():
+        partner = company_partner(db, company, partner_id, lock=True)
+        partner.state = body.state
+        return partner_view(partner)
+
+
+@router.post("/partners/{partner_id}/share", status_code=201)
+def share(partner_id: UUID, body: Share, actor: CurrentActor, db: Db) -> dict:
+    company = tenant(actor, Role.COMPLIANCE_OFFICER, Role.COMPANY_DEVELOPER)
+    with db.begin():
+        subject = subject_for_actor(db, company, body.subject_id, lock=True)
+        partner = company_partner(db, company, partner_id, lock=True)
+        if partner.state != "active":
+            raise HTTPException(409, "Sharing with this partner is paused or blocked.")
+        consent = db.get(Consent, (company, body.subject_id, body.purpose))
+        if consent is None or not consent.granted:
+            raise HTTPException(403, "The customer has not granted this permission.")
+        disclosed = {"customer_reference": str(subject.id)}
+        if body.purpose == Purpose.HOME_DELIVERY:
+            disclosed.update(name=subject.display_name, address=subject.address)
+        elif body.purpose == Purpose.PROMO_SMS:
+            profile = db.scalar(select(Account).where(
+                Account.company_id == company, Account.subject_id == subject.id,
+            ))
+            if profile:
+                disclosed["phone"] = profile.phone
+        else:
+            disclosed["name"] = subject.display_name
+        disclosure_id = uuid4()
+        nonce, ciphertext = seal_payload(f"disclosure:{company}:{partner_id}:{disclosure_id}", disclosed)
+        row = Disclosure(
+            id=disclosure_id, company_id=company, subject_id=body.subject_id, partner_id=partner_id,
+            purpose=body.purpose, shared_at=datetime.now(UTC),
+            payload_nonce=nonce, payload_ciphertext=ciphertext,
+        )
+        db.add(row)
+    return {"id": row.id, "delivery": "partner_inbox", "shared_at": row.shared_at}
+
+
+@router.get("/disclosures")
+def disclosures(actor: CurrentActor, db: Db) -> list[dict]:
+    company = tenant(actor, Role.COMPLIANCE_OFFICER, Role.PARTNER_VENDOR)
+    q = select(Disclosure, Partner).join(Partner, Disclosure.partner_id == Partner.id).where(
+        Disclosure.company_id == company, Partner.company_id == company,
+    )
+    if actor.role == Role.PARTNER_VENDOR:
+        q = q.where(Disclosure.partner_id == actor.partner_id, Partner.state == "active")
+    rows = db.execute(q.order_by(Disclosure.shared_at.desc()).limit(100))
+    result = []
+    for row, partner in rows:
+        entry = {
+            "id": row.id, "partner": partner.name, "purpose": row.purpose,
+            "shared_at": row.shared_at, "customer_reference": str(row.subject_id),
+        }
+        if actor.role == Role.PARTNER_VENDOR:
+            consent = db.get(Consent, (company, row.subject_id, row.purpose))
+            if not consent or not consent.granted:
+                continue
+            if row.payload_nonce and row.payload_ciphertext:
+                entry["shared_fields"] = json.loads(AESGCM(read_key("backup_key")).decrypt(
+                    row.payload_nonce, row.payload_ciphertext,
+                    f"disclosure:{company}:{partner.id}:{row.id}".encode(),
+                ))
+        result.append(entry)
+    return result
