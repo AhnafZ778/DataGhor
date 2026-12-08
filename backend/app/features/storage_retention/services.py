@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 from datetime import UTC, datetime, timedelta
 from secrets import token_bytes
@@ -10,14 +12,18 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.contracts import RecordRef
+from app.core.contracts import ConsentChange, RecordRef
 from app.core.db import sessions
-from app.core.models import Subject
+from app.core.models import Company, Subject
 from app.features.storage_retention.models import (
     BackupRecord,
     LinkedRecord,
+    Receipt,
+    ReceiptHead,
     SyncJob,
 )
+
+EMPTY_DIGEST = "0" * 64
 
 
 class StorageUnavailable(Exception):
@@ -50,6 +56,12 @@ def seal_payload(namespace: str, value: dict) -> tuple[bytes, bytes]:
     )
 
 
+def stamp(key: bytes, purpose: str, payload: dict) -> str:
+    return hmac.new(
+        key, purpose.encode() + b"\x00" + canonical(payload), hashlib.sha256
+    ).hexdigest()
+
+
 def subject_for_update(main: Session, company_id: UUID, subject_id: UUID) -> Subject | None:
     return main.scalar(
         select(Subject)
@@ -57,6 +69,103 @@ def subject_for_update(main: Session, company_id: UUID, subject_id: UUID) -> Sub
         .with_for_update()
         .execution_options(populate_existing=True)
     )
+
+
+def append_consent_receipt(main_session: Session, change: ConsentChange) -> None:
+    if change.occurred_at.utcoffset() is None:
+        raise ValueError("The consent receipt requires a timezone-aware timestamp.")
+    subject = subject_for_update(main_session, change.company_id, change.subject_id)
+    if subject is None or subject.erasure_requested_at is not None or subject.erased_at is not None:
+        raise ValueError("The consent subject is unavailable.")
+    main_session.scalar(select(Company.id).where(Company.id == change.company_id).with_for_update())
+    payload = change.model_copy(
+        update={"occurred_at": change.occurred_at.astimezone(UTC)}
+    ).model_dump(mode="json")
+    existing = main_session.scalar(
+        select(Receipt).where(
+            Receipt.company_id == change.company_id,
+            Receipt.event_id == change.event_id,
+        )
+    )
+    if existing:
+        if existing.payload != payload:
+            raise ValueError("Consent event already exists with a different payload.")
+        return
+    key = read_key("receipt_key")
+    head = main_session.get(ReceiptHead, change.company_id)
+    if head is None:
+        head = ReceiptHead(company_id=change.company_id, sequence=0, digest=EMPTY_DIGEST, seal="")
+        main_session.add(head)
+    elif not hmac.compare_digest(head.seal, head_stamp(key, head)):
+        raise StorageUnavailable("The receipt chain head failed verification.")
+
+    sequence = head.sequence + 1
+    digest = receipt_stamp(key, sequence, head.digest, payload)
+    main_session.add(
+        Receipt(
+            company_id=change.company_id,
+            sequence=sequence,
+            event_id=change.event_id,
+            payload=payload,
+            previous_digest=head.digest,
+            digest=digest,
+        )
+    )
+    head.sequence = sequence
+    head.digest = digest
+    head.seal = head_stamp(key, head)
+    main_session.flush()
+
+
+def receipt_stamp(key: bytes, sequence: int, previous: str, payload: dict) -> str:
+    return stamp(
+        key, "consent-receipt", {"sequence": sequence, "previous": previous, "event": payload}
+    )
+
+
+def head_stamp(key: bytes, head: ReceiptHead) -> str:
+    return stamp(
+        key,
+        "consent-head",
+        {
+            "company_id": str(head.company_id),
+            "sequence": head.sequence,
+            "digest": head.digest,
+        },
+    )
+
+
+def verify_receipts(main: Session, company_id: UUID) -> dict:
+    key = read_key("receipt_key")
+    main.scalar(select(Company.id).where(Company.id == company_id).with_for_update())
+    head = main.get(ReceiptHead, company_id)
+    previous = EMPTY_DIGEST
+    count = 0
+    for row in main.scalars(
+        select(Receipt).where(Receipt.company_id == company_id).order_by(Receipt.sequence)
+    ):
+        count += 1
+        digest = receipt_stamp(key, count, previous, row.payload)
+        if (
+            not isinstance(row.payload, dict)
+            or row.payload.get("company_id") != str(company_id)
+            or row.payload.get("event_id") != str(row.event_id)
+            or row.sequence != count
+            or row.previous_digest != previous
+            or not hmac.compare_digest(row.digest, digest)
+        ):
+            return {"valid": False, "checked": count, "broken_at": count}
+        previous = digest
+    valid = (
+        count == 0
+        if head is None
+        else (
+            head.sequence == count
+            and head.digest == previous
+            and hmac.compare_digest(head.seal, head_stamp(key, head))
+        )
+    )
+    return {"valid": valid, "checked": count, "broken_at": None if valid else count + 1}
 
 
 def enqueue_restricted_sync(main_session: Session, record_ref: RecordRef) -> None:
@@ -171,4 +280,5 @@ def write_dhaka(record: LinkedRecord) -> None:
 
 
 class StorageService:
+    append_consent_receipt = staticmethod(append_consent_receipt)
     enqueue_restricted_sync = staticmethod(enqueue_restricted_sync)

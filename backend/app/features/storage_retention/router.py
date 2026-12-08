@@ -8,17 +8,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentActor
-from app.core.contracts import Actor, RecordRef, Role
+from app.core.config import settings
+from app.core.contracts import Actor, ConsentChange, Purpose, RecordRef, Role
 from app.core.db import main_session
+from app.core.demo import COMPANY_ID, SUBJECT_ID
 from app.core.models import Subject
 from app.features.storage_retention.models import (
     LinkedRecord,
+    Receipt,
     SyncJob,
 )
 from app.features.storage_retention.services import (
+    StorageUnavailable,
+    append_consent_receipt,
     enqueue_restricted_sync,
     subject_for_update,
     utcnow,
+    verify_receipts,
 )
 
 router = APIRouter(prefix="/storage-retention", tags=["Storage & retention"])
@@ -75,6 +81,11 @@ class RecordStatus(BaseModel):
     status: str
     attempts: int
     synced_at: datetime | None
+
+
+class DemoConsent(BaseModel):
+    purpose: Purpose
+    granted: bool
 
 
 def subject_hint(subject_id: UUID) -> str:
@@ -237,3 +248,61 @@ def retry_record(record_id: UUID, actor: CurrentActor, main: Db) -> RecordStatus
             job.available_at = utcnow()
         result = show_record(record, job)
     return result
+
+
+@router.get("/receipts")
+def receipts(actor: CurrentActor, main: Db) -> list[dict]:
+    company = require(actor, OFFICER)
+    return [
+        {
+            "sequence": row.sequence,
+            "subject_hint": subject_hint(UUID(row.payload["subject_id"])),
+            "purpose": row.payload["purpose"],
+            "granted": row.payload["granted"],
+            "notice_version": row.payload["notice_version"],
+            "occurred_at": row.payload["occurred_at"],
+        }
+        for row in main.scalars(
+            select(Receipt)
+            .where(
+                Receipt.company_id == company,
+            )
+            .order_by(Receipt.sequence.desc())
+            .limit(100)
+        )
+    ]
+
+
+@router.get("/receipts/verification")
+def verify(actor: CurrentActor, main: Db) -> dict:
+    company = require(actor, OFFICER)
+    try:
+        return verify_receipts(main, company)
+    except StorageUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/receipts/demo", status_code=201)
+def demo_consent(body: DemoConsent, actor: CurrentActor, main: Db) -> dict:
+    company = require(actor, CUSTOMER)
+    if not settings().demo_mode or company != COMPANY_ID or actor.subject_id != SUBJECT_ID:
+        raise HTTPException(404, "The consent fixture is unavailable.")
+    try:
+        with main.begin():
+            append_consent_receipt(
+                main,
+                ConsentChange(
+                    event_id=uuid4(),
+                    company_id=company,
+                    subject_id=SUBJECT_ID,
+                    purpose=body.purpose,
+                    granted=body.granted,
+                    notice_version="demo-v1",
+                    occurred_at=utcnow(),
+                ),
+            )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except StorageUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"demo": True, "recorded": True}

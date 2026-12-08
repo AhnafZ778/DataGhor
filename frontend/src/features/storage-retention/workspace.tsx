@@ -1,24 +1,30 @@
 "use client";
 
+import { ListChecks } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { request } from "@/components/api";
 import { useSession, type Actor } from "@/components/session";
 
-import { RecordPanel } from "./record-panel";
+import { RecordPanel, stamp } from "./record-panel";
 import styles from "./styles.module.css";
-import type { RecordItem, Subject } from "./types";
+import type { ChainCheck, Receipt, RecordItem, Subject } from "./types";
 
 const base = "/storage-retention";
-type Snapshot = { records: RecordItem[]; subjects: Subject[] };
+const purposes: Record<string, string> = {
+  identity_check: "Identity check", home_delivery: "Home delivery", promo_sms: "Promo SMS",
+};
+type Snapshot = { records: RecordItem[]; subjects: Subject[]; receipts: Receipt[] };
 
 async function snapshot(role: Actor["role"]): Promise<Snapshot> {
-  const canReadStorage = role === "compliance_officer" || role === "company_developer";
-  const [records, subjects] = await Promise.all([
+  const officer = role === "compliance_officer";
+  const canReadStorage = officer || role === "company_developer";
+  const [records, subjects, receipts] = await Promise.all([
     canReadStorage ? request<RecordItem[]>(base + "/records") : [],
     canReadStorage ? request<Subject[]>(base + "/subjects") : [],
+    officer ? request<Receipt[]>(base + "/receipts") : [],
   ]);
-  return { records, subjects };
+  return { records, subjects, receipts };
 }
 
 function StorageSession({ actor }: { actor: Actor }) {
@@ -28,6 +34,7 @@ function StorageSession({ actor }: { actor: Actor }) {
   const revision = useRef(0);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [chain, setChain] = useState<ChainCheck | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -81,9 +88,36 @@ function StorageSession({ actor }: { actor: Actor }) {
         <>
           {actor.role === "compliance_officer" && <div className={styles.statusStrip}>
             <div className={styles.stat}><span>Synced records</span><strong>{data.records.filter((item) => item.status === "synced").length}</strong></div>
+            <div className={styles.stat}><span>Consent receipts</span><strong>{data.receipts.length}</strong></div>
           </div>}
           {(actor.role === "company_developer" || actor.role === "compliance_officer") &&
             <RecordPanel records={data.records} subjects={data.subjects} busy={busy} run={run} />}
+          {actor.role === "compliance_officer" && <section className={styles.panel} aria-labelledby="receipts-title">
+            <div className={styles.heading}>
+              <h2 id="receipts-title"><ListChecks size={20} aria-hidden /> Consent receipts</h2>
+              <button className={styles.button} disabled={busy} type="button" onClick={() => void run(async () => { setChain(await request<ChainCheck>(base + "/receipts/verification")); }, "Receipt verification finished.")}>Verify receipt chain</button>
+            </div>
+            <p className={styles.hint}>Company-scoped register of grants and withdrawals.</p>
+            {chain && <p className={styles.receiptCheck} role="status">{chain.valid ? "Verified " + chain.checked + " receipt(s)." : "Verification failed at sequence " + chain.broken_at + "."}</p>}
+            {data.receipts.length === 0 && <p className={styles.muted}>No receipts yet.</p>}
+            <ul className={styles.rows}>
+              {data.receipts.map((item) => <li className={styles.row} key={item.sequence}>
+                <div><strong>{purposes[item.purpose] ?? item.purpose}</strong><p>Subject {item.subject_hint} · {stamp(item.occurred_at)}{item.notice_version === "demo-v1" && " · demo event"}</p></div>
+                <span className={styles.status + " " + (item.granted ? styles.good : styles.warn)}>{item.granted ? "Granted" : "Withdrawn"}</span>
+              </li>)}
+            </ul>
+          </section>}
+          {actor.role === "customer" && actor.demo &&
+            <section className={styles.panel} aria-labelledby="demo-receipts">
+              <div className={styles.heading}><h2 id="demo-receipts"><ListChecks size={20} aria-hidden /> Demo consent events</h2></div>
+              <p className={styles.hint}>Record a synthetic promo SMS decision in the receipt chain.</p>
+              <div className={styles.foot}>
+                {[true, false].map((granted) => <button key={String(granted)} className={styles.button} disabled={busy} type="button"
+                  onClick={() => void run(() => request(base + "/receipts/demo", { method: "POST", body: JSON.stringify({ purpose: "promo_sms", granted }) }), granted ? "Demo grant recorded." : "Demo withdrawal recorded.")}>
+                  {granted ? "Grant demo consent" : "Withdraw demo consent"}
+                </button>)}
+              </div>
+            </section>}
           {actor.role === "system_admin" && <p className="alert">Choose an officer, customer or developer role to use this workspace.</p>}
         </>
       )}

@@ -9,6 +9,11 @@ import { useSession } from "@/components/session";
 
 const catalog = "/catalog-consent";
 const categories = ["Public", "Internal", "Confidential", "Restricted"];
+const labels = {
+  en: { identity_check: "Identity check", home_delivery: "Home delivery", promo_sms: "Promotional SMS" },
+  bn: { identity_check: "পরিচয় যাচাই", home_delivery: "বাড়িতে পণ্য পৌঁছানো", promo_sms: "প্রচারমূলক এসএমএস" },
+};
+type Permission = { purpose: keyof typeof labels.en; granted: boolean; updated_at?: string };
 type Finding = { id: string; source: string; column_label: string; column_type: string; indicators: string[]; suggested_category: string; reviewed_category?: string };
 
 function Scan({ officer }: { officer: boolean }) {
@@ -51,6 +56,32 @@ function FindingRow({ finding, officer, reload }: { finding: Finding; officer: b
   </article>;
 }
 
+function Permissions() {
+  const [language, setLanguage] = useState<"en" | "bn">("en");
+  const result = useRead<Permission[]>(catalog + "/permissions", true);
+  const change = useAction(result.reload);
+  return <Panel title={language === "bn" ? "আপনার অনুমতি" : "Your permissions"}>
+    <div><select className="feature-select" aria-label="Permission language" value={language} onChange={(event) => setLanguage(event.target.value as "en" | "bn")}>
+      <option value="en">English</option><option value="bn">বাংলা</option>
+    </select></div>
+    <p lang={language}>{language === "bn" ? "প্রতিটি কাজের জন্য আলাদা অনুমতি দিন বা প্রত্যাহার করুন।" : "Give or withdraw permission for each purpose separately."}</p>
+    <Feedback error={result.error} loading={result.loading} />
+    <Feedback {...change} />
+    <div className="feature-list" lang={language}>
+      {result.data?.map((item) => <div className="feature-row" key={item.purpose}>
+        <h3>{labels[language][item.purpose]}</h3>
+        <p>{item.granted ? language === "bn" ? "অনুমতি দেওয়া হয়েছে" : "Allowed" : language === "bn" ? "অনুমতি নেই" : "Not allowed"}</p>
+        <div><button disabled={change.busy} type="button" className={"data-button" + (item.granted ? " secondary" : "")}
+          onClick={() => void change.run(() => request(catalog + "/permissions/" + item.purpose, {
+            method: "PUT", body: JSON.stringify({ granted: !item.granted }),
+          }), language === "bn" ? "অনুমতি সংরক্ষিত হয়েছে।" : "Permission saved.")}>
+          {item.granted ? language === "bn" ? "প্রত্যাহার করুন" : "Withdraw permission" : language === "bn" ? "অনুমতি দিন" : "Allow"}
+        </button></div>
+      </div>)}
+    </div>
+  </Panel>;
+}
+
 export default function CatalogWorkspace() {
   const { actor, loading } = useSession();
   const customer = actor?.role === "customer";
@@ -62,6 +93,7 @@ export default function CatalogWorkspace() {
     <div className="feature-stack" key={actor?.actor_id}>
       {loading && <Feedback loading />}
       {!loading && !actor && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
+      {customer && <Permissions />}
       {(officer || developer) && <Scan officer={officer} />}
       {actor && !customer && !officer && !developer && <Empty>This workspace serves customers, compliance officers, and company developers.</Empty>}
     </div>

@@ -6,11 +6,12 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.access import tenant
-from app.core.contracts import Actor, Category, Role, ScanFinding, Services
+from app.core.contracts import Actor, Category, ConsentState, Purpose, Role, ScanFinding, Services
 from app.core.db import sessions
 from app.core.demo import COMPANY_ID
 from app.features.catalog_consent.models import (
     CompanyApplication,
+    Consent,
     Finding,
     ScannerFixture,
 )
@@ -36,6 +37,14 @@ class CatalogService:
             row.reviewed_category, row.reviewed_by = category, actor.actor_id
             row.reviewed_at = datetime.now(UTC)
             return finding_view(row)
+
+    def get_consent(self, company_id: UUID, subject_id: UUID, purpose: Purpose) -> ConsentState | None:
+        with sessions("main")() as db:
+            row = db.get(Consent, (company_id, subject_id, purpose))
+            if row is None:
+                return None
+            return ConsentState(granted=row.granted, notice_version=row.notice_version, updated_at=row.updated_at)
+
 
 def register(services: Services) -> None:
     services.catalog_consent = CatalogService()
