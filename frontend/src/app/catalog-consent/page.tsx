@@ -1,3 +1,2 @@
-export default function Workspace() {
-  return <h1>Catalog & consent</h1>;
-}
+import CatalogWorkspace from "@/features/catalog-consent/workspace";
+export default CatalogWorkspace;
