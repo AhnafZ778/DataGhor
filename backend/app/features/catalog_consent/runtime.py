@@ -2,16 +2,19 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from app.core.access import tenant
 from app.core.contracts import Actor, Category, ConsentState, Purpose, Role, ScanFinding, Services
 from app.core.db import sessions
 from app.core.demo import COMPANY_ID
 from app.features.catalog_consent.models import (
+    Account,
     CompanyApplication,
     Consent,
+    Dispute,
     Finding,
     ScannerFixture,
 )
@@ -46,8 +49,14 @@ class CatalogService:
             return ConsentState(granted=row.granted, notice_version=row.notice_version, updated_at=row.updated_at)
 
 
+def erase(db: Session, company_id: UUID, subject_id: UUID, action_id: UUID) -> None:
+    for model in (Account, Consent, Dispute):
+        db.execute(delete(model).where(model.company_id == company_id, model.subject_id == subject_id))
+
+
 def register(services: Services) -> None:
     services.catalog_consent = CatalogService()
+    services.erasure_cleanups["catalog_consent"] = erase
 
 
 def seed() -> None:

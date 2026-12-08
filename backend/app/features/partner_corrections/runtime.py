@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -67,8 +67,14 @@ class PartnerService:
             return SubscriptionStatus(paid=payment is not None, sandbox=True, plan=payment.plan if payment else None)
 
 
+def erase(db: Session, company_id: UUID, subject_id: UUID, action_id: UUID) -> None:
+    for model in (Notice, Correction, Disclosure):
+        db.execute(delete(model).where(model.company_id == company_id, model.subject_id == subject_id))
+
+
 def register(services: Services) -> None:
     services.partner_corrections = PartnerService()
+    services.erasure_cleanups["partner_corrections"] = erase
 
 
 def seed() -> None:

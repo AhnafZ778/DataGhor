@@ -6,25 +6,29 @@ import { useEffect, useRef, useState } from "react";
 import { request } from "@/components/api";
 import { useSession, type Actor } from "@/components/session";
 
+import { ErasurePanel } from "./erasure-panel";
 import { RecordPanel, stamp } from "./record-panel";
 import styles from "./styles.module.css";
-import type { ChainCheck, Receipt, RecordItem, Subject } from "./types";
+import type { Archived, ChainCheck, Erasure, Receipt, RecordItem, Subject } from "./types";
 
 const base = "/storage-retention";
 const purposes: Record<string, string> = {
   identity_check: "Identity check", home_delivery: "Home delivery", promo_sms: "Promo SMS",
 };
-type Snapshot = { records: RecordItem[]; subjects: Subject[]; receipts: Receipt[] };
+type Snapshot = { records: RecordItem[]; subjects: Subject[]; receipts: Receipt[]; erasures: Erasure[]; archive: Archived[] };
 
 async function snapshot(role: Actor["role"]): Promise<Snapshot> {
   const officer = role === "compliance_officer";
   const canReadStorage = officer || role === "company_developer";
-  const [records, subjects, receipts] = await Promise.all([
+  const canReadErasure = officer || role === "customer" || role === "partner_vendor";
+  const [records, subjects, receipts, erasures, archive] = await Promise.all([
     canReadStorage ? request<RecordItem[]>(base + "/records") : [],
     canReadStorage ? request<Subject[]>(base + "/subjects") : [],
     officer ? request<Receipt[]>(base + "/receipts") : [],
+    canReadErasure ? request<Erasure[]>(base + "/erasures") : [],
+    officer ? request<Archived[]>(base + "/archive") : [],
   ]);
-  return { records, subjects, receipts };
+  return { records, subjects, receipts, erasures, archive };
 }
 
 function StorageSession({ actor }: { actor: Actor }) {
@@ -89,6 +93,7 @@ function StorageSession({ actor }: { actor: Actor }) {
           {actor.role === "compliance_officer" && <div className={styles.statusStrip}>
             <div className={styles.stat}><span>Synced records</span><strong>{data.records.filter((item) => item.status === "synced").length}</strong></div>
             <div className={styles.stat}><span>Consent receipts</span><strong>{data.receipts.length}</strong></div>
+            <div className={styles.stat}><span>Open erasures</span><strong>{data.erasures.filter((item) => item.status !== "verified" && item.status !== "refused").length}</strong></div>
           </div>}
           {(actor.role === "company_developer" || actor.role === "compliance_officer") &&
             <RecordPanel records={data.records} subjects={data.subjects} busy={busy} run={run} />}
@@ -107,7 +112,7 @@ function StorageSession({ actor }: { actor: Actor }) {
               </li>)}
             </ul>
           </section>}
-          {actor.role === "customer" && actor.demo &&
+          {actor.role === "customer" && actor.demo && !data.erasures.some((item) => item.approved_at) &&
             <section className={styles.panel} aria-labelledby="demo-receipts">
               <div className={styles.heading}><h2 id="demo-receipts"><ListChecks size={20} aria-hidden /> Demo consent events</h2></div>
               <p className={styles.hint}>Record a synthetic promo SMS decision in the receipt chain.</p>
@@ -118,6 +123,8 @@ function StorageSession({ actor }: { actor: Actor }) {
                 </button>)}
               </div>
             </section>}
+          {actor.role !== "company_developer" && actor.role !== "system_admin" &&
+            <ErasurePanel items={data.erasures} archive={data.archive} role={actor.role} busy={busy} run={run} />}
           {actor.role === "system_admin" && <p className="alert">Choose an officer, customer or developer role to use this workspace.</p>}
         </>
       )}
