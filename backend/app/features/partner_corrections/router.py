@@ -3,14 +3,16 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
+import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 
-from app.core.access import Db, subject_for_actor, tenant
+from app.core.access import Db, Registry, subject_for_actor, tenant
 from app.core.auth import CurrentActor
-from app.core.contracts import Purpose, Role
+from app.core.config import settings
+from app.core.contracts import Category, Purpose, Role
 from app.features.catalog_consent.models import Account, Consent
 from app.features.partner_corrections.billing import router as billing
 from app.features.partner_corrections.models import Disclosure, Partner
@@ -31,6 +33,15 @@ class SharingState(BaseModel):
 class Share(BaseModel):
     subject_id: UUID
     purpose: Purpose
+
+
+class Explain(BaseModel):
+    language: Literal["en", "bn"]
+
+
+class Explanation(BaseModel):
+    explanation: str = Field(min_length=12, max_length=1000)
+    category: Category
 
 
 def partner_view(partner: Partner) -> dict:
@@ -133,3 +144,37 @@ def disclosures(actor: CurrentActor, db: Db) -> list[dict]:
                 ))
         result.append(entry)
     return result
+
+
+@router.post("/findings/{finding_id}/explain")
+def explain(finding_id: UUID, body: Explain, actor: CurrentActor, services: Registry) -> dict:
+    company = tenant(actor, Role.COMPLIANCE_OFFICER)
+    finding = services.catalog_consent.read_scan_finding(company, finding_id)
+    if finding is None:
+        raise HTTPException(404, "Scan finding not found.")
+    allowed = {"nid_candidate", "bangladesh_mobile", "medical_data", "bank_data",
+               "contact_column", "public_label", "metadata_only"}
+    indicators = sorted(allowed.intersection(finding.indicators))
+    config = settings()
+    if config.openrouter_api_key:
+        prompt = (
+            f"Explain these generic scan indicators in {'Bangla' if body.language == 'bn' else 'English'}: "
+            f"{', '.join(indicators)}. Only use synthetic examples. "
+            'Output JSON with keys explanation and category. Allowed categories are '
+            'Public, Internal, Confidential, Restricted.'
+        )
+        try:
+            result = httpx.post(
+                "https://openrouter.ai/api/v1/chat/completions", timeout=8,
+                headers={"Authorization": "Bearer " + config.openrouter_api_key.get_secret_value()},
+                json={"model": config.openrouter_model, "messages": [{"role": "user", "content": prompt}],
+                      "max_tokens": 400, "response_format": {"type": "json_object"}},
+            )
+            result.raise_for_status()
+            model = Explanation.model_validate_json(result.json()["choices"][0]["message"]["content"])
+            return {**model.model_dump(), "source": "OpenRouter", "requires_review": True}
+        except (httpx.HTTPError, KeyError, ValueError, TypeError, IndexError, ValidationError):
+            pass
+    reason = ("স্ক্যানের নিয়ম অনুযায়ী এই শ্রেণি প্রস্তাব করা হয়েছে। কর্মকর্তার পর্যালোচনা প্রয়োজন।"
+              if body.language == "bn" else "The scanner suggested this classification. An officer can approve or change it.")
+    return {"explanation": reason, "category": finding.suggested_category, "source": "Rules", "requires_review": True}

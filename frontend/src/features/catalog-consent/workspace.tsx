@@ -8,6 +8,7 @@ import { Empty, Feedback, Panel, useAction, useRead } from "@/components/feature
 import { useSession } from "@/components/session";
 
 const catalog = "/catalog-consent";
+const partners = "/partner-corrections";
 const categories = ["Public", "Internal", "Confidential", "Restricted"];
 const labels = {
   en: { identity_check: "Identity check", home_delivery: "Home delivery", promo_sms: "Promotional SMS" },
@@ -15,6 +16,7 @@ const labels = {
 };
 type Permission = { purpose: keyof typeof labels.en; granted: boolean; updated_at?: string };
 type Finding = { id: string; source: string; column_label: string; column_type: string; indicators: string[]; suggested_category: string; reviewed_category?: string };
+type Explanation = { category: string; explanation: string; source: string };
 
 function Scan({ officer }: { officer: boolean }) {
   const result = useRead<Finding[]>(catalog + "/findings", true);
@@ -36,7 +38,10 @@ function Scan({ officer }: { officer: boolean }) {
 
 function FindingRow({ finding, officer, reload }: { finding: Finding; officer: boolean; reload: () => void }) {
   const [category, setCategory] = useState(finding.reviewed_category ?? finding.suggested_category);
+  const [language, setLanguage] = useState("en");
+  const [explanation, setExplanation] = useState<Explanation>();
   const review = useAction(reload);
+  const explain = useAction();
   return <article className="feature-row">
     <div className="row-actions"><h3>{finding.column_label}</h3>
       <span className="status-label">{finding.reviewed_category ?? finding.suggested_category}</span>
@@ -51,8 +56,19 @@ function FindingRow({ finding, officer, reload }: { finding: Finding; officer: b
         {categories.map((value) => <option key={value}>{value}</option>)}
       </select>
       <button className="data-button secondary" disabled={review.busy}>Save classification</button>
+      <select aria-label="Explanation language" className="feature-select" value={language} onChange={(event) => setLanguage(event.target.value)}>
+        <option value="en">English</option><option value="bn">বাংলা</option>
+      </select>
+      <button type="button" className="data-button secondary" disabled={explain.busy} onClick={() => void explain.run(async () => {
+        const response = await request<Explanation>(partners + "/findings/" + finding.id + "/explain",
+          { method: "POST", body: JSON.stringify({ language }) });
+        setExplanation(response);
+      })}>Explain finding</button>
     </form>}
     <Feedback {...review} />
+    <Feedback {...explain} />
+    {explanation && <p className="alert" lang={language}>{explanation.source} · {explanation.category} · {explanation.explanation}</p>}
+    {explanation && <div><button type="button" className="data-button secondary" onClick={() => setCategory(explanation.category)}>Use suggested classification</button></div>}
   </article>;
 }
 
