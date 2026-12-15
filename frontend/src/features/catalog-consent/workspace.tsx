@@ -1,4 +1,5 @@
 "use client";
+// Owner: Anik Rahman
 
 import Link from "next/link";
 import { useState } from "react";
@@ -14,14 +15,15 @@ const labels = {
   en: { identity_check: "Identity check", home_delivery: "Home delivery", promo_sms: "Promotional SMS" },
   bn: { identity_check: "পরিচয় যাচাই", home_delivery: "বাড়িতে পণ্য পৌঁছানো", promo_sms: "প্রচারমূলক এসএমএস" },
 };
-type Permission = { purpose: keyof typeof labels.en; granted: boolean; updated_at?: string };
-type Finding = { id: string; source: string; column_label: string; column_type: string; indicators: string[]; suggested_category: string; reviewed_category?: string };
+type Permission = { purpose: keyof typeof labels.en; granted: boolean; notice_version: string; notice?: Record<"en" | "bn", string>; updated_at?: string };
+type Finding = { id: string; source: string; column_label: string; column_type: string; indicators: string[]; suggested_category: string; reviewed_category?: string; token_purpose?: string | null };
 type Explanation = { category: string; explanation: string; source: string };
 type Dispute = { correction_id: string; status: string; reason: string; authority_requested: boolean; authority_reference: string | null };
 type Correction = { id: string; status: string; refusal_reason?: string; field: string };
 
 function Scan({ officer }: { officer: boolean }) {
-  const result = useRead<Finding[]>(catalog + "/findings", true);
+  const [offset, setOffset] = useState(0);
+  const result = useRead<Finding[]>(catalog + "/findings?limit=50&offset=" + offset, true);
   const action = useAction(result.reload);
   return <Panel title="Connected database scan">
     <div className="row-actions">
@@ -35,11 +37,16 @@ function Scan({ officer }: { officer: boolean }) {
     {result.data && result.data.length > 0 && <div className="feature-list">
       {result.data.map((finding) => <FindingRow key={finding.id} finding={finding} officer={officer} reload={result.reload} />)}
     </div>}
+    {(offset > 0 || result.data?.length === 50) && <div className="row-actions">
+      <button className="data-button secondary" disabled={!offset || result.loading} onClick={() => setOffset(offset - 50)}>Previous findings</button>
+      <button className="data-button secondary" disabled={result.data?.length !== 50 || result.loading} onClick={() => setOffset(offset + 50)}>Next findings</button>
+    </div>}
   </Panel>;
 }
 
 function FindingRow({ finding, officer, reload }: { finding: Finding; officer: boolean; reload: () => void }) {
   const [category, setCategory] = useState(finding.reviewed_category ?? finding.suggested_category);
+  const [tokenPurpose, setTokenPurpose] = useState(finding.token_purpose ?? "");
   const [language, setLanguage] = useState("en");
   const [explanation, setExplanation] = useState<Explanation>();
   const review = useAction(reload);
@@ -52,11 +59,17 @@ function FindingRow({ finding, officer, reload }: { finding: Finding; officer: b
     {officer && <form className="row-actions" onSubmit={(event) => {
       event.preventDefault();
       void review.run(() => request(catalog + "/findings/" + finding.id,
-        { method: "PUT", body: JSON.stringify({ category }) }), "Classification saved.");
+        { method: "PUT", body: JSON.stringify({ category, token_purpose: category === "Restricted" && tokenPurpose ? tokenPurpose : null }) }), "Classification saved.");
     }}>
       <select aria-label={finding.column_label + " classification"} className="feature-select" value={category} onChange={(event) => setCategory(event.target.value)}>
         {categories.map((value) => <option key={value}>{value}</option>)}
       </select>
+      {category === "Restricted" && <select aria-label={finding.column_label + " protection"} className="feature-select" value={tokenPurpose} onChange={(event) => setTokenPurpose(event.target.value)}>
+        <option value="">Encrypted backup</option>
+        <option value="identity_check">Token · Identity check</option>
+        <option value="home_delivery">Token · Home delivery</option>
+        <option value="promo_sms">Token · Promotional SMS</option>
+      </select>}
       <button className="data-button secondary" disabled={review.busy}>Save classification</button>
       <select aria-label="Explanation language" className="feature-select" value={language} onChange={(event) => setLanguage(event.target.value)}>
         <option value="en">English</option><option value="bn">বাংলা</option>
@@ -79,7 +92,10 @@ function Permissions() {
   const result = useRead<Permission[]>(catalog + "/permissions", true);
   const change = useAction(result.reload);
   return <Panel title={language === "bn" ? "আপনার অনুমতি" : "Your permissions"}>
-    <div><select className="feature-select" aria-label="Permission language" value={language} onChange={(event) => setLanguage(event.target.value as "en" | "bn")}>
+    <div><select className="feature-select" aria-label="Permission language" value={language} onChange={(event) => {
+      const value = event.currentTarget.value;
+      if (value === "en" || value === "bn") setLanguage(value);
+    }}>
       <option value="en">English</option><option value="bn">বাংলা</option>
     </select></div>
     <p lang={language}>{language === "bn" ? "প্রতিটি কাজের জন্য আলাদা অনুমতি দিন বা প্রত্যাহার করুন।" : "Give or withdraw permission for each purpose separately."}</p>
@@ -88,10 +104,11 @@ function Permissions() {
     <div className="feature-list" lang={language}>
       {result.data?.map((item) => <div className="feature-row" key={item.purpose}>
         <h3>{labels[language][item.purpose]}</h3>
+        {item.notice?.[language] && <p>{item.notice[language]}</p>}
         <p>{item.granted ? language === "bn" ? "অনুমতি দেওয়া হয়েছে" : "Allowed" : language === "bn" ? "অনুমতি নেই" : "Not allowed"}</p>
         <div><button disabled={change.busy} type="button" className={"data-button" + (item.granted ? " secondary" : "")}
           onClick={() => void change.run(() => request(catalog + "/permissions/" + item.purpose, {
-            method: "PUT", body: JSON.stringify({ granted: !item.granted }),
+            method: "PUT", body: JSON.stringify({ granted: !item.granted, language, notice_version: item.notice_version }),
           }), language === "bn" ? "অনুমতি সংরক্ষিত হয়েছে।" : "Permission saved.")}>
           {item.granted ? language === "bn" ? "প্রত্যাহার করুন" : "Withdraw permission" : language === "bn" ? "অনুমতি দিন" : "Allow"}
         </button></div>
@@ -104,7 +121,9 @@ function Disputes({ customer }: { customer: boolean }) {
   const disputes = useRead<Dispute[]>(catalog + "/disputes", true);
   const corrections = useRead<Correction[]>(partners + "/corrections", customer);
   const action = useAction(disputes.reload);
-  const refused = corrections.data?.filter((row) => row.status === "refused" && !disputes.data?.some((item) => item.correction_id === row.id));
+  const refused = corrections.data?.filter((row) =>
+    (row.status === "refused" || row.status === "appealed") && !disputes.data?.some((item) => item.correction_id === row.id),
+  );
   return <Panel title={customer ? "Refused corrections and disputes" : "Disputed records"}>
     <Feedback error={disputes.error || corrections.error} loading={disputes.loading} />
     <Feedback {...action} />
@@ -119,6 +138,7 @@ function Disputes({ customer }: { customer: boolean }) {
     {disputes.data?.map((row) => <article className="feature-row" key={row.correction_id}>
       <h3>{row.status}</h3><p>{row.reason}</p>
       <p>{row.authority_reference ? "Authority reference " + row.authority_reference : row.authority_requested ? "Authority notification requested" : "No Authority notification requested"}</p>
+      {!customer && row.authority_requested && <a className="data-link secondary" href={"/api/v1" + catalog + "/disputes/" + row.correction_id + "/authority-packet"}>Download Authority packet</a>}
       {!customer && row.authority_requested && !row.authority_reference && <form className="data-form"
         onSubmit={(event) => {
           event.preventDefault();

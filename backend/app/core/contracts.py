@@ -51,6 +51,8 @@ class ConsentChange(BaseModel):
     granted: bool
     notice_version: str
     occurred_at: datetime
+    notice_language: str | None = None
+    notice_text: str | None = None
 
 
 class ScanFinding(BaseModel):
@@ -72,7 +74,7 @@ class RecordRef(BaseModel):
 
 class CorrectionDecision(BaseModel):
     subject_id: UUID
-    status: Literal["pending", "approved", "refused"]
+    status: Literal["pending", "approved", "refused", "appealed"]
     refusal_reason: str | None = None
     corrected_at: datetime | None = None
 
@@ -94,6 +96,7 @@ class SubscriptionStatus(BaseModel):
     paid: bool
     sandbox: bool
     plan: str | None = None
+    entitlement: Literal["stripe_sandbox", "local_fixture"] | None = None
 
 
 class CatalogConsent(Protocol):
@@ -112,6 +115,8 @@ class StorageRetention(Protocol):
 
 
 class SecureAccess(Protocol):
+    def read_for_retention(self, record: RecordRef, token: str) -> str: ...
+    def store_source_token(self, actor: Actor, record: RecordRef, purpose: Purpose, value: str, existing: dict) -> str: ...
     def store_token(self, actor: Actor, record: RecordRef, purpose: str, value: str) -> str: ...
     def resolve_token(self, actor: Actor, record: RecordRef, purpose: str, token: str) -> str: ...
     def replace_token(self, actor: Actor, record: RecordRef, token: str, value: str) -> str: ...

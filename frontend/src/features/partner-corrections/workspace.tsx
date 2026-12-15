@@ -1,19 +1,22 @@
 "use client";
+// Owner: Tabassum Islam Masratul
+
+import { useState } from "react";
 
 import Link from "next/link";
 
 import { request } from "@/components/api";
-import { dhakaTime, Empty, Feedback, Field, Panel, PurposeOptions, useAction, useRead } from "@/components/feature";
+import { dhakaTime, Empty, Feedback, Field, Panel, useAction, useRead } from "@/components/feature";
 import { useSession } from "@/components/session";
 
 import { base, Corrections } from "./corrections";
+import styles from "./billing.module.css";
 
 type Partner = { id: string; name: string; state: string };
-type Subject = { id: string; label: string };
 type Disclosure = { id: string; partner: string; purpose: string; customer_reference: string;
                     shared_at: string; shared_fields?: Record<string, string | null> };
 type Notice = { action_id: string; action_type: string; customer_reference: string; delivered_at: string; acknowledged_at: string | null; field?: string; corrected_value?: string };
-type Billing = { approval: string; sandbox: boolean; paid: boolean; configured: boolean; plan: string | null;
+type Billing = { approval: string; sandbox: boolean; paid: boolean; entitlement?: string | null; configured: boolean; plan: string | null;
                  plans: { id: string; amount_bdt: number }[] };
 
 function BillingPanel() {
@@ -22,8 +25,9 @@ function BillingPanel() {
   return <Panel title="Stripe Sandbox subscription">
     <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
     {result.data && <>
-      <p>Trade license {result.data.approval} · {result.data.paid ? "Sandbox payment verified" : "Payment pending"}</p>
-      {!result.data.configured && <p>Sandbox configuration is unavailable.</p>}
+      <p>Trade license {result.data.approval} · {result.data.entitlement === "local_fixture" ? "Local Sandbox entitlement fixture" :
+        result.data.paid ? "Sandbox payment verified" : "Payment pending"}</p>
+      {!result.data.configured && !result.data.paid && <p>Sandbox configuration is unavailable.</p>}
       {result.data.paid ? <div><Link href="/secure-access" className="data-link">Manage API keys</Link></div> :
         <form className="data-form" onSubmit={(event) => {
           event.preventDefault();
@@ -35,7 +39,7 @@ function BillingPanel() {
             window.location.assign(result.url);
           });
         }}>
-          <Field label="Monthly plan"><select name="plan" className="capitalize">
+          <Field label="Monthly plan"><select name="plan" className={styles.planSelect}>
             {result.data.plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.id} · BDT {new Intl.NumberFormat("en-BD").format(plan.amount_bdt)}</option>)}
           </select></Field>
           <div className="row-actions">
@@ -48,14 +52,14 @@ function BillingPanel() {
 }
 
 function Sharing({ officer }: { officer: boolean }) {
-  const result = useRead<Partner[]>(base + "/partners", true);
-  const subjects = useRead<Subject[]>("/storage-retention/subjects", true);
+  const [offset, setOffset] = useState(0);
+  const result = useRead<Partner[]>(base + "/partners?limit=25&offset=" + offset, true);
   const history = useRead<Disclosure[]>(base + "/disclosures", officer);
   const action = useAction(() => { result.reload(); history.reload(); });
   return <>
     <Panel title="Partner sharing controls">
-      <Feedback error={result.error || subjects.error} loading={result.loading} /><Feedback {...action} />
-      {officer && <form className="data-form" onSubmit={(event) => {
+      <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
+      {officer && <details><summary>Add partner</summary><form className="data-form" onSubmit={(event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const body = Object.fromEntries(new FormData(form));
@@ -66,7 +70,7 @@ function Sharing({ officer }: { officer: boolean }) {
       }}>
         <Field label="Partner name"><input name="name" minLength={2} maxLength={120} required /></Field>
         <div><button className="data-button secondary" disabled={action.busy}>Add partner</button></div>
-      </form>}
+      </form></details>}
       {result.data?.length === 0 && <Empty>No sharing partners registered.</Empty>}
       {result.data?.map((row) => <article className="feature-row" key={row.id}>
         <div className="row-actions"><h3>{row.name}</h3><span className="status-label">{row.state}</span></div>
@@ -77,17 +81,10 @@ function Sharing({ officer }: { officer: boolean }) {
                 { method: "PUT", body: JSON.stringify({ state }) }), "Partner sharing updated.")}>{label}</button>)}
         </div>}
       </article>)}
-      {result.data && result.data.length > 0 && subjects.data && subjects.data.length > 0 && <form className="data-form cols" onSubmit={(event) => {
-        event.preventDefault();
-        const { partner, ...body } = Object.fromEntries(new FormData(event.currentTarget));
-        void action.run(() => request(base + "/partners/" + partner + "/share",
-          { method: "POST", body: JSON.stringify(body) }), "Disclosure delivered to the partner inbox.");
-      }}>
-        <Field label="Receiving partner"><select name="partner">{result.data.map((row) => <option value={row.id} key={row.id}>{row.name}</option>)}</select></Field>
-        <Field label="Customer"><select name="subject_id">{subjects.data.map((row) => <option value={row.id} key={row.id}>{row.label}</option>)}</select></Field>
-        <Field label="Sharing purpose"><select name="purpose"><PurposeOptions /></select></Field>
-        <div><button className="data-button" disabled={action.busy}>Share with partner</button></div>
-      </form>}
+      {(offset > 0 || result.data?.length === 25) && <div className="row-actions">
+        <button className="data-button secondary" disabled={!offset || result.loading} onClick={() => setOffset(offset - 25)}>Previous partners</button>
+        <button className="data-button secondary" disabled={result.data?.length !== 25 || result.loading} onClick={() => setOffset(offset + 25)}>Next partners</button>
+      </div>}
     </Panel>
     {officer && <Panel title="Disclosure history"><Feedback error={history.error} loading={history.loading} />
       {history.data?.length === 0 && <Empty>No disclosures recorded.</Empty>}
@@ -131,13 +128,13 @@ export default function PartnerWorkspace() {
   const { actor, loading } = useSession();
   const role = actor?.role;
   return <>
-    <header className="page-heading"><h1>Partners & corrections</h1><p>Handle record changes, partner disclosures, and company subscriptions.</p></header>
+    <header className="page-heading"><h1>Partners & corrections</h1></header>
     <div className="feature-stack" key={actor?.actor_id}>
       {loading && <Feedback loading />}
       {!loading && !role && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
-      {role === "company_developer" && <BillingPanel />}
-      {(role === "company_developer" || role === "compliance_officer") && <Sharing officer={role === "compliance_officer"} />}
       {(role === "compliance_officer" || role === "customer") && <Corrections customer={role === "customer"} />}
+      {(role === "company_developer" || role === "compliance_officer") && <Sharing officer={role === "compliance_officer"} />}
+      {role === "company_developer" && <BillingPanel />}
       {role === "partner_vendor" && <Inbox />}
       {role === "system_admin" && <Panel title="Company approval"><div><Link href="/secure-access" className="data-link">Review trade licenses</Link></div></Panel>}
     </div>

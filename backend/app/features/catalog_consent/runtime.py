@@ -1,12 +1,14 @@
+# Owner: Anik Rahman
 from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.access import tenant
+from app.core.config import settings
 from app.core.contracts import Actor, Category, ConsentState, Purpose, Role, ScanFinding, Services
 from app.core.db import sessions
 from app.core.demo import COMPANY_ID
@@ -50,7 +52,15 @@ class CatalogService:
 
 
 def erase(db: Session, company_id: UUID, subject_id: UUID, action_id: UUID) -> None:
-    for model in (Account, Consent, Dispute):
+    account_scope = (Account.company_id == company_id, Account.subject_id == subject_id)
+    if settings().demo_mode:
+        # Keep only what is needed to sign back in for a fresh demo customer.
+        db.execute(update(Account).where(*account_scope).values(
+            phone="", identity_nonce=None, identity_ciphertext=None,
+        ))
+    else:
+        db.execute(delete(Account).where(*account_scope))
+    for model in (Consent, Dispute):
         db.execute(delete(model).where(model.company_id == company_id, model.subject_id == subject_id))
 
 

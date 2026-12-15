@@ -1,7 +1,8 @@
+# Owner: Noshin Anjum Nijhum
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, LargeBinary, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, LargeBinary, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import DhakaBase, MainBase
@@ -40,6 +41,8 @@ class ApiKey(MainBase):
     hint: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    export_scope: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    vault_purposes: Mapped[list | None] = mapped_column(JSON)
 
 
 class ExportRequest(MainBase):
@@ -51,3 +54,12 @@ class ExportRequest(MainBase):
     state: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
+    source_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    snapshot_digest: Mapped[str | None] = mapped_column(String(64))
+
+
+class VaultNonce(DhakaBase):
+    __tablename__ = "secure_vault_nonces"
+
+    nonce: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)

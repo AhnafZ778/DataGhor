@@ -1,3 +1,4 @@
+# Owner: Tabassum Islam Masratul
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.contracts import (
     CorrectionDecision,
     PartnerNotice,
+    Purpose,
     Recipient,
     Services,
     SubscriptionStatus,
@@ -17,19 +19,26 @@ from app.core.demo import COMPANY_ID, DEMO_PARTNER_ID
 from app.features.partner_corrections.models import (
     Checkout,
     Correction,
+    CustomerRightsNotice,
     Disclosure,
+    DisclosureAttempt,
     Notice,
     Partner,
 )
 
 
-def recipients(db: Session, company_id: UUID, subject_id: UUID) -> list[Recipient]:
-    rows = db.execute(select(Partner.id, Partner.name).join(
+def recipients(db: Session, company_id: UUID, subject_id: UUID, field: str | None = None) -> list[Recipient]:
+    query = select(Partner.id, Partner.name).join(
         Disclosure, Partner.id == Disclosure.partner_id,
     ).where(
         Disclosure.company_id == company_id, Disclosure.subject_id == subject_id,
         Partner.company_id == company_id,
-    ).distinct().order_by(Partner.name))
+    )
+    if field == "address":
+        query = query.where(Disclosure.purpose == Purpose.HOME_DELIVERY)
+    elif field == "name":
+        query = query.where(Disclosure.purpose.in_([Purpose.HOME_DELIVERY, Purpose.IDENTITY_CHECK]))
+    rows = db.execute(query.distinct().order_by(Partner.name))
     return [Recipient(partner_id=id, name=name) for id, name in rows]
 
 
@@ -64,11 +73,19 @@ class PartnerService:
                 Checkout.company_id == company_id, Checkout.current_payment.is_(True),
                 Checkout.access_until > datetime.now(UTC),
             ).order_by(Checkout.started_at.desc()).limit(1))
-            return SubscriptionStatus(paid=payment is not None, sandbox=True, plan=payment.plan if payment else None)
+            if payment is None:
+                return SubscriptionStatus(paid=False, sandbox=True)
+            return SubscriptionStatus(
+                paid=True, sandbox=True, plan=payment.plan,
+                entitlement="stripe_sandbox" if payment.stripe_subscription else "local_fixture",
+            )
 
 
 def erase(db: Session, company_id: UUID, subject_id: UUID, action_id: UUID) -> None:
-    for model in (Notice, Correction, Disclosure):
+    db.execute(delete(CustomerRightsNotice).where(
+        CustomerRightsNotice.company_id == company_id, CustomerRightsNotice.subject_id == subject_id,
+    ))
+    for model in (Notice, Correction, DisclosureAttempt, Disclosure):
         db.execute(delete(model).where(model.company_id == company_id, model.subject_id == subject_id))
 
 

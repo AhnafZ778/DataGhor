@@ -1,4 +1,5 @@
 "use client";
+// Owner: Anik Rahman
 
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
@@ -8,6 +9,14 @@ import { Feedback, Field, Panel, useAction } from "@/components/feature";
 import { type Actor, useSession } from "@/components/session";
 
 type Challenge = { challenge: string; delivery: string; demo_code?: string };
+type AccountMode = "sign in" | "customer" | "company";
+
+const accountModes: { value: AccountMode; label: string }[] = [
+  { value: "sign in", label: "Sign in" },
+  { value: "customer", label: "Register as a customer" },
+  { value: "company", label: "Register a company" },
+];
+
 const destinations = {
   customer: "/catalog-consent", company_developer: "/secure-access",
   compliance_officer: "/catalog-consent", system_admin: "/secure-access",
@@ -15,7 +24,7 @@ const destinations = {
 };
 
 export default function SignIn() {
-  const [mode, setMode] = useState<"sign in" | "customer" | "company">("sign in");
+  const [mode, setMode] = useState<AccountMode>("sign in");
   const [challenge, setChallenge] = useState<Challenge>();
   const action = useAction();
   const { setActor } = useSession();
@@ -44,9 +53,9 @@ export default function SignIn() {
     <header className="page-heading"><h1>DataGhor account</h1></header>
     <Panel title={challenge ? "Enter your verification code" : mode === "sign in" ? "Sign in" : "Register"}>
       {!challenge && <div className="row-actions" aria-label="Account action">
-        {(["sign in", "customer", "company"] as const).map((value) => <button key={value} type="button" aria-pressed={mode === value}
-          className={"data-button" + (mode === value ? "" : " secondary")} onClick={() => setMode(value)}>
-          {value === "sign in" ? "Sign in" : value === "customer" ? "Register as a customer" : "Register a company"}
+        {accountModes.map(({ value, label }) => <button key={value} type="button" aria-pressed={mode === value}
+          className="data-button account-mode" onClick={() => setMode(value)}>
+          {label}
         </button>)}
       </div>}
       <Feedback {...action} />
@@ -70,7 +79,7 @@ export default function SignIn() {
           {mode === "company" && <>
             <Field label="Trade license number"><input name="trade_license" minLength={3} required /></Field>
             <Field label="TIN or BIN"><input name="registration_number" minLength={3} required /></Field>
-            <Field label="Compliance officer email"><input name="officer_email" type="email" required /></Field>
+            <Field label="Compliance contact email"><input name="officer_email" type="email" required /></Field>
           </>}
           <div className="form-actions"><button className="data-button" disabled={action.busy}>{mode === "sign in" ? "Continue to verification" : "Register"}</button></div>
         </>}

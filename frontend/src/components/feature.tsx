@@ -11,7 +11,7 @@ export type Result<T> = {
   reload: () => void;
 };
 
-export function useRead<T>(path: string, active: boolean, scope?: string): Result<T> {
+export function useRead<T>(path: string, active: boolean, scope?: string, pollMs?: number): Result<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(active);
@@ -32,6 +32,12 @@ export function useRead<T>(path: string, active: boolean, scope?: string): Resul
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [path, active, revision, scope]);
+
+  useEffect(() => {
+    if (!active || !pollMs) return;
+    const timer = setInterval(reload, pollMs);
+    return () => clearInterval(timer);
+  }, [active, pollMs, reload]);
 
   return { data, error, loading, reload };
 }
@@ -77,11 +83,11 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty-state">{children}</p>;
 }
 
-export const purposes = [
+const purposes: ReadonlyArray<[value: string, label: string]> = [
   ["identity_check", "Identity check"],
   ["home_delivery", "Home delivery"],
   ["promo_sms", "Promotional SMS"],
-] as const;
+];
 
 export function PurposeOptions() {
   return <>{purposes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</>;

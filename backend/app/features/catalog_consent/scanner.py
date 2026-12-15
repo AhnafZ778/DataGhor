@@ -1,3 +1,4 @@
+# Owner: Anik Rahman
 import re
 from uuid import UUID, uuid4
 
@@ -28,7 +29,11 @@ def classify(column: str, values: list) -> tuple[tuple[str, ...], Category]:
         for sample in samples
     ):
         indicators.append("medical_data")
-    if re.search(r"(bank|iban|routing_number|card_number)", label):
+    if re.search(r"(bank|iban|routing_number|card_number)", label) or any(
+        re.fullmatch(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}", re.sub(r"\s", "", sample), re.I)
+        or re.search(r"\b(?:bank account|routing number|account number)\b", sample, re.I)
+        for sample in samples
+    ):
         indicators.append("bank_data")
     if any(indicator in indicators for indicator in ("nid_candidate", "medical_data", "bank_data")):
         return tuple(indicators), Category.RESTRICTED
@@ -40,10 +45,10 @@ def classify(column: str, values: list) -> tuple[tuple[str, ...], Category]:
 
 
 def source_for(company_id: UUID) -> tuple[Engine, str, str | None, bool]:
-    if settings().demo_mode and company_id == COMPANY_ID:
-        return engine("main"), "public", ScannerFixture.__tablename__, False
     connection = settings().scan_connections.get(str(company_id))
     if connection is None:
+        if settings().demo_mode and company_id == COMPANY_ID:
+            return engine("main"), "public", ScannerFixture.__tablename__, False
         raise LookupError("No read-only PostgreSQL source is configured for this company.")
     return create_engine(
         connection.dsn.get_secret_value(),
@@ -62,12 +67,14 @@ def scan(company_id: UUID, db: Session) -> int:
             inspector = inspect(connection)
             tables = inspector.get_table_names(schema=schema)
             if selected_table:
+                tables += inspector.get_view_names(schema=schema)
+            if selected_table:
                 if selected_table not in tables:
                     raise LookupError("The configured source table does not exist.")
                 tables = [selected_table]
-            for name in sorted(tables)[:12]:
+            for name in sorted(tables):
                 table = Table(name, MetaData(), schema=schema, autoload_with=connection)
-                columns = list(table.columns)[:25]
+                columns = list(table.columns)
                 if not columns:
                     continue
                 rows = connection.execute(select(*columns).limit(24)).mappings().all()
@@ -81,8 +88,8 @@ def scan(company_id: UUID, db: Session) -> int:
     finally:
         if dispose:
             source.dispose()
-    if discoveries:
-        insert_rows = insert(Finding).values(discoveries)
+    for start in range(0, len(discoveries), 250):
+        insert_rows = insert(Finding).values(discoveries[start:start + 250])
         db.execute(insert_rows.on_conflict_do_update(
             index_elements=["company_id", "source", "column_label"],
             set_={

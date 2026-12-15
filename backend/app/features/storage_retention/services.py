@@ -1,3 +1,4 @@
+# Owner: Ahnaf Zakaria
 import hashlib
 import hmac
 import json
@@ -19,6 +20,7 @@ from app.features.storage_retention.models import (
     BackupRecord,
     LinkedRecord,
     Receipt,
+    ReceiptAnchor,
     ReceiptHead,
     SyncJob,
 )
@@ -80,7 +82,7 @@ def append_consent_receipt(main_session: Session, change: ConsentChange) -> None
     main_session.scalar(select(Company.id).where(Company.id == change.company_id).with_for_update())
     payload = change.model_copy(
         update={"occurred_at": change.occurred_at.astimezone(UTC)}
-    ).model_dump(mode="json")
+    ).model_dump(mode="json", exclude_none=True)
     existing = main_session.scalar(
         select(Receipt).where(
             Receipt.company_id == change.company_id,
@@ -123,7 +125,7 @@ def receipt_stamp(key: bytes, sequence: int, previous: str, payload: dict) -> st
     )
 
 
-def head_stamp(key: bytes, head: ReceiptHead) -> str:
+def head_stamp(key: bytes, head: ReceiptHead | ReceiptAnchor) -> str:
     return stamp(
         key,
         "consent-head",
@@ -166,6 +168,44 @@ def verify_receipts(main: Session, company_id: UUID) -> dict:
         )
     )
     return {"valid": valid, "checked": count, "broken_at": None if valid else count + 1}
+
+
+def verify_external_anchor(main: Session, company_id: UUID) -> dict:
+    with sessions("dhaka")() as dhaka:
+        anchor = dhaka.get(ReceiptAnchor, company_id)
+    if anchor is None:
+        return {"anchor_valid": None, "anchored_through": 0}
+    receipt = main.get(Receipt, (company_id, anchor.sequence))
+    return {
+        "anchor_valid": bool(
+            receipt and receipt.digest == anchor.digest and
+            hmac.compare_digest(anchor.seal, head_stamp(read_key("receipt_key"), anchor))
+        ),
+        "anchored_through": anchor.sequence,
+    }
+
+
+def anchor_receipts() -> None:
+    # The worker only sees committed Main heads. A separate database keeps the latest accepted sequence.
+    with sessions("main")() as main:
+        companies = main.scalars(select(ReceiptHead.company_id)).all()
+    for company in companies:
+        with sessions("main")() as main, sessions("dhaka").begin() as dhaka:
+            main.scalar(select(Company.id).where(Company.id == company).with_for_update())
+            head = main.get(ReceiptHead, company)
+            anchor = dhaka.get(ReceiptAnchor, company)
+            if anchor and head.sequence <= anchor.sequence:
+                continue
+            if not verify_receipts(main, company)["valid"] or verify_external_anchor(main, company)["anchor_valid"] is False:
+                continue
+            write = insert(ReceiptAnchor).values(
+                company_id=company, sequence=head.sequence, digest=head.digest, seal=head.seal,
+            )
+            dhaka.execute(write.on_conflict_do_update(
+                index_elements=["company_id"],
+                set_={"sequence": head.sequence, "digest": head.digest, "seal": head.seal},
+                where=ReceiptAnchor.sequence < head.sequence,
+            ))
 
 
 def enqueue_restricted_sync(main_session: Session, record_ref: RecordRef) -> None:

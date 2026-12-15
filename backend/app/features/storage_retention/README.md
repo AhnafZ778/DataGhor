@@ -3,10 +3,10 @@
 Run the shared Compose demo, then open `/storage-retention`. The role selector uses synthetic local accounts.
 
 1. As compliance officer or company developer, add a synthetic restricted record. The worker acknowledges the version after committing the encrypted write in the separate Dhaka database.
-2. As customer, record a demo grant and withdrawal. As officer, verify the receipt chain. These demo actions append receipts. The real consent manager will call `append_consent_receipt(session, change)` in its grant or withdrawal transaction.
+2. As customer, record a demo grant and withdrawal. As officer, verify the receipt chain. These demo actions append receipts. The customer consent manager calls `append_consent_receipt(session, change)` in its grant or withdrawal transaction.
 3. As customer, request erasure. As officer, review and approve it. Check that the eligible linked record disappears and the seeded VAT invoice enters the restricted archive. As demo partner, acknowledge the deletion notice to complete the displayed workflow.
 
-Applicable VAT invoices use the five-year example from the requirements. The demo measures that period from the example invoice date and extends a documented hold until the officer releases it. The receipt and processing register remain separate. The application uses synthetic fixtures for the pending team integrations and the local Dhaka database. It does not claim that an external party actually deleted data.
+Applicable VAT invoices use the five-year example from the requirements. The demo retains eligible invoices through five full fiscal years after the invoice’s fiscal year and extends documented holds until an officer releases them. The receipt chain provides consent evidence. The separate processing register stores versioned processing activities and their recorded policies. The paired demo verifies acknowledgment from its enrolled storefront and demo courier. Independent evidence is needed for other recipients. See the [current claims review](../../../../docs/modules-1-2-claim-review.md).
 
 ## Integration boundaries
 

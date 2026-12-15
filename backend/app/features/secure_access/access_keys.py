@@ -1,22 +1,32 @@
+# Owner: Noshin Anjum Nijhum
 import hashlib
 import secrets
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, HTTPException, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.access import Db, Registry, subject_for_actor, tenant
-from app.core.auth import CurrentActor
+from app.core.auth import CurrentActor, current_actor
 from app.core.contracts import Actor, Purpose, RecordRef, Role
+from app.core.db import sessions
 from app.core.models import Company
 from app.features.catalog_consent.models import CompanyApplication, Consent
+from app.features.partner_corrections.models import Partner
 from app.features.secure_access.models import ApiKey
 from app.features.storage_retention.models import LinkedRecord
 
 router = APIRouter(tags=["Company approval and API keys"])
+company_bearer = HTTPBearer(
+    scheme_name="CompanyKey",
+    description="A DataGhor company key issued in Secure access.",
+    auto_error=False,
+)
+CompanyCredential = Annotated[HTTPAuthorizationCredentials | None, Depends(company_bearer)]
 
 
 class PermissionCheck(BaseModel):
@@ -76,20 +86,43 @@ def list_keys(actor: CurrentActor, db: Db, services: Registry) -> dict:
         ApiKey.created_at.desc(),
     ).limit(50))
     return {
-        "approval": app.state if app else "unregistered", "paid": status.paid, "plan": status.plan,
-        "keys": [{"id": row.id, "hint": row.hint, "revoked": bool(row.revoked_at)} for row in rows],
+        "approval": app.state if app else "unregistered", "paid": status.paid, "plan": status.plan, "entitlement": status.entitlement,
+        "keys": [{"id": row.id, "hint": row.hint, "revoked": bool(row.revoked_at), "vault_purposes": row.vault_purposes, "export_scope": row.export_scope} for row in rows],
     }
 
 
+class ExportScope(BaseModel, extra="forbid"):
+    mode: Literal["staff", "courier", "sms"] = "staff"
+    source: str = Field(pattern=r"^[a-z][a-z0-9-]{0,49}$")
+    partner_id: UUID
+    limit: int = Field(ge=1, le=500)
+    mask_name: bool = True
+
+
+class KeyOptions(BaseModel, extra="forbid"):
+    export_scope: ExportScope | None = None
+    vault_purposes: list[Purpose] = Field(default_factory=list, max_length=3)
+
+
 @router.post("/keys", status_code=201)
-def issue_key(actor: CurrentActor, db: Db, services: Registry, response: Response) -> dict:
+def issue_key(actor: CurrentActor, db: Db, services: Registry, response: Response, body: KeyOptions | None = None) -> dict:
     company = tenant(actor, Role.COMPANY_DEVELOPER)
     value = "dg_" + secrets.token_urlsafe(32)
     with db.begin():
         require_subscription(company, db, services)
+        scope = body.export_scope if body else None
+        if scope:
+            if scope.mode != "staff" and scope.limit != 1:
+                raise HTTPException(422, "Single-recipient routes require a limit of one.")
+            partner = db.get(Partner, scope.partner_id)
+            if not partner or partner.company_id != company:
+                raise HTTPException(422, "Select a registered company partner.")
+            if body.vault_purposes:
+                raise HTTPException(422, "Export keys cannot recover vault values.")
         row = ApiKey(
+            export_scope=scope.model_dump(mode="json") if scope else None,
             id=uuid4(), company_id=company, digest=digest_key(value), hint=value[-8:],
-            created_at=datetime.now(UTC),
+            created_at=datetime.now(UTC), vault_purposes=sorted(set(body.vault_purposes)) if body else None,
         )
         db.add(row)
     response.headers["Cache-Control"] = "no-store"
@@ -107,7 +140,7 @@ def revoke_key(key_id: UUID, actor: CurrentActor, db: Db) -> None:
             row.revoked_at = datetime.now(UTC)
 
 
-def service_actor(authorization: str | None, db: Db, services: Registry) -> Actor:
+def service_actor(authorization: str | None, db: Db, services: Registry, *, operation: str = "company") -> Actor:
     if not authorization or not authorization.startswith("Bearer dg_") or len(authorization) != 53:
         raise HTTPException(401, "A valid company API key is required.")
     key = db.scalar(select(ApiKey).where(
@@ -115,8 +148,32 @@ def service_actor(authorization: str | None, db: Db, services: Registry) -> Acto
     ))
     if key is None:
         raise HTTPException(401, "A valid company API key is required.")
+    mode = key.export_scope.get("mode", "staff") if key.export_scope is not None else "company"
+    if operation != "gateway" and mode != operation:
+        raise HTTPException(403, "This credential cannot perform that operation.")
     require_subscription(key.company_id, db, services)
     return Actor(actor_id=key.id, company_id=key.company_id, role=Role.COMPANY_DEVELOPER)
+
+
+def authenticate_company(
+    services: Registry,
+    credentials: CompanyCredential,
+) -> Actor:
+    authorization = f"Bearer {credentials.credentials}" if credentials else None
+    with sessions("main")() as db:
+        return service_actor(authorization, db, services)
+
+
+CompanyActor = Annotated[Actor, Depends(authenticate_company)]
+
+
+def authenticate_operator(request: Request, services: Registry, credentials: CompanyCredential) -> Actor:
+    if "authorization" in request.headers:
+        return authenticate_company(services, credentials)
+    return current_actor(request)
+
+
+OperatorActor = Annotated[Actor, Depends(authenticate_operator)]
 
 
 def permission_state(db: Db, company_id: UUID, body: PermissionCheck) -> dict:
@@ -126,10 +183,8 @@ def permission_state(db: Db, company_id: UUID, body: PermissionCheck) -> dict:
 
 
 @router.post("/permission-check")
-def check_permission(body: PermissionCheck, db: Db, services: Registry,
-                     authorization: Annotated[str | None, Header()] = None) -> dict:
-    actor = service_actor(authorization, db, services)
-    return permission_state(db, actor.company_id, body)
+def check_permission(body: PermissionCheck, actor: CompanyActor, db: Db) -> dict:
+    return permission_state(db, tenant(actor, Role.COMPANY_DEVELOPER), body)
 
 
 @router.post("/permission-preview")
@@ -144,9 +199,11 @@ class ResolveRequest(BaseModel):
 
 
 @router.post("/vault/{record_id}/resolve")
-def resolve(record_id: UUID, body: ResolveRequest, db: Db, services: Registry, response: Response,
-            authorization: Annotated[str | None, Header()] = None) -> dict:
-    actor = service_actor(authorization, db, services)
+def resolve(record_id: UUID, body: ResolveRequest, actor: CompanyActor, db: Db,
+            services: Registry, response: Response) -> dict:
+    key = db.get(ApiKey, actor.actor_id)
+    if key is None or (key.vault_purposes is not None and body.purpose not in key.vault_purposes):
+        raise HTTPException(403, "This service key cannot recover values for the requested purpose.")
     record = db.scalar(select(LinkedRecord).where(
         LinkedRecord.company_id == actor.company_id, LinkedRecord.id == record_id,
     ))

@@ -1,3 +1,4 @@
+# Owner: Ahnaf Zakaria
 from datetime import date, datetime
 from uuid import UUID
 
@@ -150,3 +151,47 @@ class ArchivedVat(MainBase):
     hold_review_on: Mapped[date | None] = mapped_column(Date)
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class ReceiptAnchor(DhakaBase):
+    __tablename__ = "storage_receipt_anchors"
+
+    company_id: Mapped[UUID] = mapped_column(primary_key=True)
+    sequence: Mapped[int]
+    digest: Mapped[str] = mapped_column(String(64))
+    seal: Mapped[str] = mapped_column(String(64))
+
+
+class RetentionException(MainBase):
+    __tablename__ = "storage_retention_exceptions"
+    __table_args__ = (
+        UniqueConstraint("erasure_id", "record_id"),
+        Index("ix_retention_exception_company", "company_id", "erasure_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    company_id: Mapped[UUID] = mapped_column(ForeignKey("companies.id"))
+    erasure_id: Mapped[UUID] = mapped_column(ForeignKey("storage_erasure_requests.id"))
+    record_id: Mapped[UUID]
+    basis: Mapped[str] = mapped_column(String(240))
+    expires_on: Mapped[date | None]
+    review_on: Mapped[date | None]
+    proceeding: Mapped[str | None] = mapped_column(String(120))
+    created_by: Mapped[UUID]
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
+    ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProcessingEntry(MainBase):
+    __tablename__ = "storage_processing_register"
+    __table_args__ = (Index("ix_processing_register_company", "company_id", "closed_at"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    company_id: Mapped[UUID] = mapped_column(ForeignKey("companies.id"))
+    statement: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recorded_by: Mapped[UUID]
+    supersedes: Mapped[UUID | None] = mapped_column(ForeignKey("storage_processing_register.id"))

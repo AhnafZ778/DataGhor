@@ -1,3 +1,4 @@
+# Owner: Noshin Anjum Nijhum
 from typing import Annotated
 from uuid import UUID
 
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from app.core.access import Db, Registry, subject_for_actor, tenant
 from app.core.auth import CurrentActor
 from app.core.contracts import Purpose, RecordRef, Role
+from app.features.secure_access.access_keys import OperatorActor
 from app.features.secure_access.access_keys import router as approval
 from app.features.secure_access.exports import router as downloads
 from app.features.storage_retention.models import LinkedRecord
@@ -25,7 +27,7 @@ class MaskValue(BaseModel):
 
 
 @router.post("/vault/{record_id}", status_code=201)
-def mask_value(record_id: UUID, body: MaskValue, actor: CurrentActor, db: Db, services: Registry) -> dict:
+def mask_value(record_id: UUID, body: MaskValue, actor: OperatorActor, db: Db, services: Registry) -> dict:
     company = tenant(actor, Role.COMPLIANCE_OFFICER, Role.COMPANY_DEVELOPER)
     with db.begin():
         record = db.scalar(select(LinkedRecord).where(

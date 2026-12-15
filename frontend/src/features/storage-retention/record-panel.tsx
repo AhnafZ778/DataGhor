@@ -1,4 +1,5 @@
 "use client";
+// Owner: Ahnaf Zakaria
 
 import { Database } from "lucide-react";
 import Link from "next/link";
@@ -19,7 +20,7 @@ export function Badge({ status }: { status: string }) {
   const labels: Record<string, string> = {
     synced: "Synced with Dhaka", pending: "Pending", failed: "Failed", processing: "Processing",
     refused: "Refused", pending_review: "Pending review", retry_needed: "Retry scheduled",
-    awaiting_partners: "Awaiting partner", verified: "Verified", superseded: "Superseded",
+    awaiting_partners: "Awaiting confirmations", proceeding_hold: "Proceeding hold", verified: "Verified", superseded: "Superseded",
   };
   const tone = status === "synced" || status === "verified" ? styles.good
     : status === "failed" || status === "refused" || status === "retry_needed" ? styles.bad : styles.warn;
@@ -52,7 +53,7 @@ export function RecordPanel({ records, subjects, busy, run }: {
         <h2 id="backup-title"><Database size={20} aria-hidden /> Dhaka backup</h2>
         {subjects.length > 0 && <button className={styles.button} type="button" onClick={() => { setAdding(!adding); setEditing(null); }}>Add a record</button>}
       </div>
-      <p className={styles.hint}>Restricted fields are encrypted before this local Dhaka stand-in acknowledges the write. <Link href="/secure-access" className="underline">Open the token vault</Link>.</p>
+      <p className={styles.hint}>Restricted fields are encrypted before this local Dhaka stand-in acknowledges the write. <Link href="/secure-access" className={styles.vaultLink}>Open the token vault</Link>.</p>
       {(adding || editing) && (
         <form className={styles.form} key={editing?.id ?? "new"} onSubmit={(event) => void save(event)}>
           <div className={styles.fields}>

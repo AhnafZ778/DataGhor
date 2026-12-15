@@ -8,14 +8,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.core import db
-from app.core.auth import COOKIE_NAME, signer
+from app.core.auth import session_cookie_name, signer
 from app.core.contracts import Actor, ConsentChange, Purpose, Recipient, Role
 from app.core.demo import COMPANY_ID, OTHER_COMPANY_ID, SUBJECT_ID
 from app.features.storage_retention import services
 from app.features.storage_retention.models import ArchivedVat, BackupRecord, Receipt
 from app.features.storage_retention.retention import (
     execute_erasure,
-    vat_expiry,
     work_retention,
 )
 from app.features.storage_retention.services import (
@@ -103,7 +102,7 @@ def test_other_company_cannot_read_or_change_records(storage_demo):
     sign_in(client, "company_developer")
     record = new_record(client)
     other_actor = Actor(actor_id=uuid4(), company_id=OTHER_COMPANY_ID, role=Role.COMPLIANCE_OFFICER)
-    client.cookies.set(COOKIE_NAME, signer().dumps(other_actor.model_dump(mode="json")))
+    client.cookies.set(session_cookie_name(), signer().dumps(other_actor.model_dump(mode="json")))
     assert client.get(BASE + "/records").json() == []
     assert client.post(BASE + "/records/" + record["id"] + "/retry").status_code == 404
 
@@ -242,8 +241,11 @@ def test_erasure_waits_when_vault_is_unavailable_and_retries_with_adapters(stora
     assert client.get(BASE + "/erasures").json()[0]["status"] == "verified"
 
 
-def test_vat_period_handles_leap_day():
-    assert vat_expiry(date(2024, 2, 29)) == date(2029, 2, 28)
+def test_vat_period_uses_fiscal_boundary():
+    from app.features.storage_retention.compliance import vat_fiscal_expiry
+
+    assert vat_fiscal_expiry(date(2024, 2, 29)) == date(2029, 7, 1)
+    assert vat_fiscal_expiry(date(2024, 7, 1)) == date(2030, 7, 1)
 
 
 def test_record_partial_update_keeps_other_protected_fields(storage_demo):

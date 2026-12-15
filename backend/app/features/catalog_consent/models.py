@@ -1,3 +1,4 @@
+# Owner: Anik Rahman
 from datetime import datetime
 from uuid import UUID
 
@@ -57,6 +58,7 @@ class Finding(MainBase):
     suggested_category: Mapped[str] = mapped_column(String(16))
     reviewed_category: Mapped[str | None] = mapped_column(String(16))
     reviewed_by: Mapped[UUID | None]
+    token_purpose: Mapped[str | None] = mapped_column(String(32))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -70,6 +72,7 @@ class Dispute(MainBase):
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     authority_requested: Mapped[bool]
     authority_reference: Mapped[str | None] = mapped_column(String(120))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ScannerFixture(MainBase):

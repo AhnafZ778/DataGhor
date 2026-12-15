@@ -5,13 +5,18 @@ from fastapi.responses import JSONResponse
 from app.core.auth import router as session
 from app.core.contracts import Services
 from app.core.health import router as health
+from app.core.overview import router as overview
 from app.features.catalog_consent import runtime as catalog_runtime
 from app.features.catalog_consent.router import router as catalog
+from app.features.incidents import router as incidents
+from app.features.integration.protection import router as protection
+from app.features.integration.router import router as integration
 from app.features.partner_corrections import runtime as partners_runtime
 from app.features.partner_corrections.router import router as partners
 from app.features.secure_access import runtime as secure_runtime
 from app.features.secure_access.router import router as secure
 from app.features.storage_retention import runtime as storage_runtime
+from app.features.storage_retention.compliance import router as storage_compliance
 from app.features.storage_retention.router import router as storage
 from app.features.storage_retention.services import StorageUnavailable
 
@@ -26,8 +31,10 @@ def build_services() -> Services:
 app = FastAPI(title="DataGhor")
 app.state.services = build_services()
 api = APIRouter(prefix="/api/v1")
-for router in (health, session, catalog, storage, secure, partners):
+for router in (health, session, overview, catalog, storage, storage_compliance, secure, partners, integration):
     api.include_router(router)
+api.include_router(incidents)
+api.include_router(protection, prefix="/integration")
 app.include_router(api)
 
 

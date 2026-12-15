@@ -1,4 +1,5 @@
 "use client";
+// Owner: Ahnaf Zakaria
 
 import { ListChecks } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { request } from "@/components/api";
 import { useSession, type Actor } from "@/components/session";
 
+import { ProcessingRegister } from "./processing-register";
 import { ErasurePanel } from "./erasure-panel";
 import { RecordPanel, stamp } from "./record-panel";
 import styles from "./styles.module.css";
@@ -86,15 +88,10 @@ function StorageSession({ actor }: { actor: Actor }) {
   return (
     <>
       {(error || refreshError) && <p className="alert error" role="alert">{error || refreshError}</p>}
-      {message && <p className="sr-only" role="status">{message}</p>}
+      {message && <p className="visually-hidden" role="status">{message}</p>}
       {!data && !error && !refreshError && <p role="status">Loading storage activity…</p>}
       {data && (
         <>
-          {actor.role === "compliance_officer" && <div className={styles.statusStrip}>
-            <div className={styles.stat}><span>Synced records</span><strong>{data.records.filter((item) => item.status === "synced").length}</strong></div>
-            <div className={styles.stat}><span>Consent receipts</span><strong>{data.receipts.length}</strong></div>
-            <div className={styles.stat}><span>Open erasures</span><strong>{data.erasures.filter((item) => item.status !== "verified" && item.status !== "refused").length}</strong></div>
-          </div>}
           {(actor.role === "company_developer" || actor.role === "compliance_officer") &&
             <RecordPanel records={data.records} subjects={data.subjects} busy={busy} run={run} />}
           {actor.role === "compliance_officer" && <section className={styles.panel} aria-labelledby="receipts-title">
@@ -102,8 +99,7 @@ function StorageSession({ actor }: { actor: Actor }) {
               <h2 id="receipts-title"><ListChecks size={20} aria-hidden /> Consent receipts</h2>
               <button className={styles.button} disabled={busy} type="button" onClick={() => void run(async () => { setChain(await request<ChainCheck>(base + "/receipts/verification")); }, "Receipt verification finished.")}>Verify receipt chain</button>
             </div>
-            <p className={styles.hint}>Company-scoped register of grants and withdrawals.</p>
-            {chain && <p className={styles.receiptCheck} role="status">{chain.valid ? "Verified " + chain.checked + " receipt(s)." : "Verification failed at sequence " + chain.broken_at + "."}</p>}
+            {chain && <p className={styles.receiptCheck} role="status">{chain.valid ? "Verified " + chain.checked + " receipt(s). " + ((chain.anchored_through ?? 0) > 0 ? "Independent checkpoint through receipt " + chain.anchored_through + "." : "Independent checkpoint pending.") : "Verification failed at sequence " + chain.broken_at + "."}</p>}
             {data.receipts.length === 0 && <p className={styles.muted}>No receipts yet.</p>}
             <ul className={styles.rows}>
               {data.receipts.map((item) => <li className={styles.row} key={item.sequence}>
@@ -112,19 +108,9 @@ function StorageSession({ actor }: { actor: Actor }) {
               </li>)}
             </ul>
           </section>}
-          {actor.role === "customer" && actor.demo && !data.erasures.some((item) => item.approved_at) &&
-            <section className={styles.panel} aria-labelledby="demo-receipts">
-              <div className={styles.heading}><h2 id="demo-receipts"><ListChecks size={20} aria-hidden /> Demo consent events</h2></div>
-              <p className={styles.hint}>Record a synthetic promo SMS decision in the receipt chain.</p>
-              <div className={styles.foot}>
-                {[true, false].map((granted) => <button key={String(granted)} className={styles.button} disabled={busy} type="button"
-                  onClick={() => void run(() => request(base + "/receipts/demo", { method: "POST", body: JSON.stringify({ purpose: "promo_sms", granted }) }), granted ? "Demo grant recorded." : "Demo withdrawal recorded.")}>
-                  {granted ? "Grant demo consent" : "Withdraw demo consent"}
-                </button>)}
-              </div>
-            </section>}
           {actor.role !== "company_developer" && actor.role !== "system_admin" &&
             <ErasurePanel items={data.erasures} archive={data.archive} role={actor.role} busy={busy} run={run} />}
+          {actor.role === "compliance_officer" && <ProcessingRegister />}
           {actor.role === "system_admin" && <p className="alert">Choose an officer, customer or developer role to use this workspace.</p>}
         </>
       )}

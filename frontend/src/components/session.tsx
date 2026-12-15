@@ -2,18 +2,40 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { request } from "./api";
+import { request, requestNoContent } from "./api";
 
 export const roles = {
-  compliance_officer: "Compliance officer",
+  compliance_officer: "Compliance reviewer",
   customer: "Customer",
-  company_developer: "Company developer",
+  company_developer: "Company admin",
   partner_vendor: "Partner vendor",
   system_admin: "System administrator",
 };
 export type Role = keyof typeof roles;
-export type Actor = { actor_id: string; role: Role; company_id: string | null; subject_id: string | null; demo: boolean };
-type Session = { demoEnabled: boolean; setActor: (actor: Actor | null) => void; actor: Actor | null; loading: boolean; selectRole: (role: Role) => Promise<void>; signOut: () => Promise<void> };
+export const companyDemoRoles = ["company_developer", "compliance_officer"] as const satisfies readonly Role[];
+type CompanyDemoRole = typeof companyDemoRoles[number];
+
+export function isCompanyDemoRole(value: string): value is CompanyDemoRole {
+  return companyDemoRoles.some((role) => role === value);
+}
+
+export type Actor = {
+  actor_id: string;
+  role: Role;
+  company_id: string | null;
+  subject_id: string | null;
+  demo: boolean;
+  can_return_to_account: boolean;
+};
+type Session = {
+  demoEnabled: boolean;
+  setActor: (actor: Actor | null) => void;
+  actor: Actor | null;
+  loading: boolean;
+  selectRole: (role: CompanyDemoRole) => Promise<void>;
+  restoreAccount: () => Promise<void>;
+  signOut: () => Promise<void>;
+};
 const Context = createContext<Session | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
@@ -31,16 +53,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, []);
 
-  async function selectRole(role: Role) {
+  async function selectRole(role: CompanyDemoRole) {
     setActor(await request<Actor>("/session/demo/" + role, { method: "POST" }));
   }
 
+  async function restoreAccount() {
+    try {
+      setActor(await request<Actor>("/session/account", { method: "POST" }));
+    } catch (error) {
+      await request<Actor>("/session").then(setActor).catch(() => {});
+      throw error;
+    }
+  }
+
   async function signOut() {
-    await request("/session", { method: "DELETE" });
+    await requestNoContent("/session", { method: "DELETE" });
     setActor(null);
   }
 
-  return <Context.Provider value={{ actor, loading, selectRole, signOut, demoEnabled, setActor }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ actor, loading, selectRole, restoreAccount, signOut, demoEnabled, setActor }}>{children}</Context.Provider>;
 }
 
 export function useSession(): Session {

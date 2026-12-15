@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 216" fill="none">
+  <!-- Exploded view of a protected record, drawn on an isometric grid. -->
+  <defs>
+    <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#97b5d3"/>
+    </pattern>
+  </defs>
+  <rect width="420" height="216" fill="url(#dots)"/>
+  <g stroke="#70a6d8" stroke-linejoin="round">
+    <path d="m18 157 61-31 44 21 42-21m130-51 41-20 30 15 33-17M20 113l46-23 30 15 32-16m174 53 40 20 53-27" stroke-dasharray="4 5"/>
+    <path d="m111 127 99-49 99 49v8l-99 49-99-49z" fill="#225b9a"/>
+    <path d="m111 127 99-49 99 49-99 49z" fill="#4387cf"/>
+    <path d="m111 106 99-49 99 49v8l-99 49-99-49z" fill="#2f71bf"/>
+    <path d="m111 106 99-49 99 49-99 49z" fill="#70a9ec"/>
+    <path d="m111 84 99-49 99 49v8l-99 49-99-49z" fill="#597fae"/>
+    <path d="m111 84 99-49 99 49-99 49z" fill="#dbeeff" stroke="#81a5cb"/>
+  </g>
+  <g transform="matrix(1 .5 -1 .5 210 61)" fill="#1a426d">
+    <path d="M1 0 22 5v15c0 10-9 18-21 23-12-5-21-13-21-23V5z"/>
+    <path d="m-9 20 7 7 14-16" stroke="#d6efff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g stroke="#c5e5ff" stroke-width="2.5" stroke-linecap="round">
+    <path d="m124 111 8 4m4 2 4 2m-16 13 8 4m4 2 4 2"/>
+  </g>
+  <g fill="#15375e" stroke="#88bff4" stroke-width="2">
+    <circle cx="18" cy="157" r="4"/><circle cx="399" cy="53" r="4"/><circle cx="395" cy="135" r="4"/>
+  </g>
+</svg>

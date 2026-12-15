@@ -1,3 +1,4 @@
+# Owner: Ahnaf Zakaria
 from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -13,6 +14,8 @@ from app.core.contracts import Actor, ConsentChange, Purpose, RecordRef, Role, S
 from app.core.db import main_session
 from app.core.demo import COMPANY_ID, SUBJECT_ID
 from app.core.models import Subject
+from app.features.integration.source import erasure_waiting
+from app.features.secure_access.access_keys import OperatorActor
 from app.features.storage_retention.models import (
     ArchivedVat,
     ErasureRequest,
@@ -27,6 +30,7 @@ from app.features.storage_retention.services import (
     enqueue_restricted_sync,
     subject_for_update,
     utcnow,
+    verify_external_anchor,
     verify_receipts,
 )
 
@@ -95,11 +99,14 @@ class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
     hold_reference: str | None = Field(None, min_length=1, max_length=80)
     hold_review_on: date | None = None
+    defer_for_proceeding: bool = False
 
     @model_validator(mode="after")
     def both_hold_fields(self):
         if bool(self.hold_reference) != bool(self.hold_review_on):
             raise ValueError("Enter both the proceeding reference and its review date.")
+        if self.defer_for_proceeding and not self.hold_reference:
+            raise ValueError("A proceeding reference and review date are required for this hold.")
         if self.hold_review_on and self.hold_review_on < utcnow().date():
             raise ValueError("Choose a review date today or later.")
         return self
@@ -124,6 +131,9 @@ class ErasureStatus(BaseModel):
     completed_at: datetime | None
     failure: str | None
     notices: list[NoticeState]
+    hold_reference: str | None = None
+    hold_review_on: date | None = None
+    source_pending: bool = False
 
 
 def subject_hint(subject_id: UUID) -> str:
@@ -156,7 +166,7 @@ def show_record(record: LinkedRecord, job: SyncJob) -> RecordStatus:
     )
 
 
-def show_erasure(row: ErasureRequest) -> ErasureStatus:
+def show_erasure(row: ErasureRequest, db: Session | None = None) -> ErasureStatus:
     return ErasureStatus(
         id=row.id,
         subject_hint=subject_hint(row.subject_id),
@@ -165,6 +175,9 @@ def show_erasure(row: ErasureRequest) -> ErasureStatus:
         approved_at=row.approved_at,
         completed_at=row.completed_at,
         failure=row.failure,
+        hold_reference=row.hold_reference,
+        hold_review_on=row.hold_review_on,
+        source_pending=bool(db and row.status == "awaiting_partners" and erasure_waiting(db, row.company_id, row.id)),
         notices=[NoticeState.model_validate(notice) for notice in row.notices],
     )
 
@@ -227,7 +240,7 @@ def queue_record(main: Session, record: LinkedRecord) -> RecordStatus:
 
 
 @router.post("/records", status_code=201)
-def create_record(body: NewRecord, actor: CurrentActor, main: Db) -> RecordStatus:
+def create_record(body: NewRecord, actor: OperatorActor, main: Db) -> RecordStatus:
     company = require(actor, OFFICER, DEVELOPER)
     with main.begin():
         lock_live_subject(main, company, body.subject_id)
@@ -248,7 +261,7 @@ def create_record(body: NewRecord, actor: CurrentActor, main: Db) -> RecordStatu
 
 @router.put("/records/{record_id}")
 def update_record(
-    record_id: UUID, body: UpdateRecord, actor: CurrentActor, main: Db
+    record_id: UUID, body: UpdateRecord, actor: OperatorActor, main: Db
 ) -> RecordStatus:
     company = require(actor, OFFICER, DEVELOPER)
     with main.begin():
@@ -275,6 +288,15 @@ def update_record(
         record.version += 1
         result = queue_record(main, record)
     return result
+
+
+@router.get("/records/{record_id}")
+def record_status(record_id: UUID, actor: OperatorActor, main: Db) -> RecordStatus:
+    company = require(actor, OFFICER, DEVELOPER)
+    row = main.scalar(select(LinkedRecord).where(LinkedRecord.id == record_id, LinkedRecord.company_id == company))
+    if row is None:
+        raise HTTPException(404, "Linked record not found.")
+    return show_record(row, job_for_record(main, row))
 
 
 @router.post("/records/{record_id}/retry")
@@ -311,6 +333,8 @@ def receipts(actor: CurrentActor, main: Db) -> list[dict]:
             "purpose": row.payload["purpose"],
             "granted": row.payload["granted"],
             "notice_version": row.payload["notice_version"],
+            "notice_language": row.payload.get("notice_language"),
+            "notice_text": row.payload.get("notice_text"),
             "occurred_at": row.payload["occurred_at"],
         }
         for row in main.scalars(
@@ -328,7 +352,11 @@ def receipts(actor: CurrentActor, main: Db) -> list[dict]:
 def verify(actor: CurrentActor, main: Db) -> dict:
     company = require(actor, OFFICER)
     try:
-        return verify_receipts(main, company)
+        result = verify_receipts(main, company)
+        anchor = verify_external_anchor(main, company)
+        if result["valid"] and anchor["anchor_valid"] is False:
+            result.update(valid=False, broken_at=anchor["anchored_through"])
+        return {**result, **anchor} if anchor["anchor_valid"] is not None else result
     except StorageUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
 
@@ -360,9 +388,11 @@ def demo_consent(body: DemoConsent, actor: CurrentActor, main: Db) -> dict:
 
 
 @router.get("/erasures")
-def erasures(actor: CurrentActor, main: Db) -> list[ErasureStatus]:
+def erasures(actor: CurrentActor, main: Db, subject_id: UUID | None = None) -> list[ErasureStatus]:
     company = require(actor, OFFICER, CUSTOMER, Role.PARTNER_VENDOR)
     query = select(ErasureRequest).where(ErasureRequest.company_id == company)
+    if actor.role == Role.COMPLIANCE_OFFICER and subject_id is not None:
+        query = query.where(ErasureRequest.subject_id == subject_id)
     if actor.role == CUSTOMER:
         query = query.where(ErasureRequest.subject_id == actor.subject_id)
     if actor.role == Role.PARTNER_VENDOR:
@@ -370,7 +400,7 @@ def erasures(actor: CurrentActor, main: Db) -> list[ErasureStatus]:
             raise HTTPException(403, "Use your assigned partner notice.")
         query = query.where(ErasureRequest.subject_id == SUBJECT_ID)
     result = [
-        show_erasure(row)
+        show_erasure(row, main)
         for row in main.scalars(query.order_by(ErasureRequest.requested_at.desc()).limit(100))
         if actor.role != Role.PARTNER_VENDOR
         or any(
@@ -445,12 +475,25 @@ def approve_erasure(
         now = utcnow()
         subject.erasure_requested_at = now
         row.approved_at = now
-        row.status = "processing"
+        row.status = "proceeding_hold" if body.defer_for_proceeding else "processing"
         row.available_at = now
         row.hold_reference = body.hold_reference
         row.hold_review_on = body.hold_review_on
         result = show_erasure(row)
     return result
+
+
+@router.post("/erasures/{request_id}/release-proceeding", status_code=204)
+def release_proceeding(request_id: UUID, actor: CurrentActor, main: Db) -> None:
+    company = require(actor, OFFICER)
+    with main.begin():
+        row = find_request(main, company, request_id)
+        if row.status != "proceeding_hold":
+            raise HTTPException(409, "This request is not on a proceeding hold.")
+        row.status = "processing"
+        row.available_at = utcnow()
+        row.hold_reference = None
+        row.hold_review_on = None
 
 
 @router.post("/erasures/{request_id}/refuse")
@@ -483,7 +526,9 @@ def demo_acknowledge(request_id: UUID, actor: CurrentActor, main: Db) -> Erasure
             else item
             for item in row.notices
         ]
-        refresh_partner_acknowledgments(row, Services())
+        refresh_partner_acknowledgments(
+            row, Services(), source_pending=erasure_waiting(main, company, row.id),
+        )
         result = show_erasure(row)
     return result
 

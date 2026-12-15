@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     demo_mode: bool = False
     session_secret: SecretStr | None = None
+    session_namespace: str = Field("dataghor", pattern=r"^[a-z][a-z0-9_]{0,31}$")
     backup_key: SecretStr | None = None
     receipt_key: SecretStr | None = None
     vault_key: SecretStr | None = None

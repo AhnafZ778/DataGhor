@@ -1,18 +1,19 @@
 "use client";
+// Owner: Noshin Anjum Nijhum
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
-import { request } from "@/components/api";
+import { request, requestNoContent } from "@/components/api";
 import { dhakaTime, Empty, Feedback, Field, Panel, PurposeOptions, useAction, useRead } from "@/components/feature";
 import { useSession } from "@/components/session";
 
 const base = "/secure-access";
 type Application = { company_id: string; company_name: string; state: string; trade_license: string; registration_number: string; officer_email: string };
-type KeyList = { approval: string; paid: boolean; plan?: string; keys: { id: string; hint: string; revoked: boolean }[] };
+type KeyList = { approval: string; paid: boolean; entitlement?: string | null; plan?: string; keys: { id: string; hint: string; revoked: boolean; export_scope?: {mode: string; source: string; limit: number} | null; vault_purposes?: string[] | null }[] };
 type RecordRow = { id: string; name: string; subject_id: string; masked: string[] };
 type SubjectRow = { id: string; label: string };
-type ExportRow = { id: string; state: string; created_at: string };
+type ExportRow = { id: string; state: string; created_at: string; source_collected: boolean };
 
 function Approval() {
   const result = useRead<Application[]>(base + "/applications", true);
@@ -36,15 +37,23 @@ function Keys() {
   const result = useRead<KeyList>(base + "/keys", true);
   const action = useAction(result.reload);
   const [key, setKey] = useState("");
+  const [scope, setScope] = useState("");
   return <Panel title="Company API keys">
     <Feedback error={result.error} loading={result.loading} />
     <Feedback {...action} />
     {result.data && <>
-      <p>Trade license {result.data.approval} · {result.data.paid ? "Stripe Sandbox payment verified" : "Awaiting verified sandbox payment"}</p>
+      <p>Trade license {result.data.approval} · {result.data.entitlement === "local_fixture" ? "Local Sandbox entitlement fixture" :
+        result.data.paid ? "Stripe Sandbox payment verified" : "Awaiting verified sandbox payment"}</p>
       <div className="row-actions">
+        <select className="feature-select" aria-label="Vault recovery scope" value={scope} onChange={(event) => setScope(event.target.value)}>
+          <option value="">No vault recovery</option>
+          <option value="identity_check">Recover identity data</option>
+          <option value="home_delivery">Recover delivery data</option>
+          <option value="promo_sms">Recover promotion data</option>
+        </select>
         <button className="data-button" disabled={action.busy || result.data.approval !== "approved" || !result.data.paid}
           onClick={() => void action.run(async () => {
-            const response = await request<{ key: string }>(base + "/keys", { method: "POST" });
+            const response = await request<{ key: string }>(base + "/keys", { method: "POST", body: JSON.stringify({ vault_purposes: scope ? [scope] : [] }) });
             setKey(response.key);
           }, "API key issued.")}>Issue API key</button>
         <button className="data-button secondary" onClick={result.reload}>Refresh status</button>
@@ -52,9 +61,9 @@ function Keys() {
       </div>
       {key && <div className="alert"><p>Copy the new key now. The workspace will only show its last eight characters later.</p><code className="code-value">{key}</code></div>}
       {result.data.keys.map((row) => <div className="feature-row" key={row.id}>
-        <div className="row-actions"><code>…{row.hint}</code><span className="status-label">{row.revoked ? "Revoked" : "Active"}</span>
+        <div className="row-actions"><code>…{row.hint}</code><span className="status-label">{row.revoked ? "Revoked" : "Active"}</span><span>{row.export_scope ? (row.export_scope.mode === "courier" ? "Courier · " : row.export_scope.mode === "sms" ? "SMS · " : "Staff exports · ") + row.export_scope.source + " · limit " + row.export_scope.limit : row.vault_purposes == null ? "Legacy recovery scope" : row.vault_purposes.join(", ") || "No vault recovery"}</span>
           {!row.revoked && <button className="data-button danger" disabled={action.busy}
-            onClick={() => void action.run(() => request(base + "/keys/" + row.id, { method: "DELETE" }), "API key revoked.")}>Revoke</button>}
+            onClick={() => void action.run(() => requestNoContent(base + "/keys/" + row.id, { method: "DELETE" }), "API key revoked.")}>Revoke</button>}
         </div>
       </div>)}
     </>}
@@ -116,8 +125,8 @@ function PermissionCheck() {
   </Panel>;
 }
 
-function Exports({ customer }: { customer: boolean }) {
-  const result = useRead<ExportRow[]>(base + "/exports", true);
+export function Exports({ customer, subject }: { customer: boolean; subject?: string }) {
+  const result = useRead<ExportRow[]>(base + "/exports" + (subject ? "?subject_id=" + subject : ""), true, subject, subject ? 3_000 : undefined);
   const action = useAction(result.reload);
   return <Panel title={customer ? "Download my data" : "Data export review"}>
     <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
@@ -126,14 +135,17 @@ function Exports({ customer }: { customer: boolean }) {
     {result.data?.length === 0 && <Empty>No data exports requested.</Empty>}
     {result.data?.map((row) => <article className="feature-row" key={row.id}>
       <div className="row-actions"><h3>Requested {dhakaTime(row.created_at)}</h3><span className="status-label">{row.state.replace("_", " ")}</span></div>
+      {subject && <p>Request <code className="request-reference">{row.id}</code></p>}
       {customer && (row.state === "ready" || row.state === "approved") && <div className="row-actions">
         {["pdf", "json"].map((format) => <a key={format} href={"/api/v1" + base + "/exports/" + row.id + "/" + format} className="data-link secondary" download>
           Download {format.toUpperCase()}
         </a>)}
       </div>}
+      {!customer && row.source_collected && <p>Storefront snapshot collected</p>}
+      {subject && row.state === "pending_review" && !row.source_collected && <p>Waiting for storefront snapshot</p>}
       {!customer && row.state === "pending_review" && <div className="row-actions">
         {[true, false].map((approve) => <button key={String(approve)} className={"data-button" + (approve ? "" : " danger")}
-          disabled={action.busy} onClick={() => void action.run(() => request(base + "/exports/" + row.id + "/review",
+          disabled={action.busy || (approve && !!subject && !row.source_collected)} onClick={() => void action.run(() => request(base + "/exports/" + row.id + "/review",
             { method: "PUT", body: JSON.stringify({ approve }) }), "Export decision saved.")}>{approve ? "Approve release" : "Refuse release"}</button>)}
       </div>}
     </article>)}
@@ -144,14 +156,16 @@ export default function SecureWorkspace() {
   const { actor, loading } = useSession();
   const role = actor?.role;
   return <>
-    <header className="page-heading"><h1>Secure access</h1><p>Protect linked data, verify access, and release personal data reports.</p></header>
+    <header className="page-heading"><h1>Secure access</h1></header>
     <div className="feature-stack" key={actor?.actor_id}>
       {loading && <Feedback loading />}
       {!loading && !role && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
       {role === "system_admin" && <Approval />}
       {role === "company_developer" && <Keys />}
-      {(role === "company_developer" || role === "compliance_officer") && <><Vault /><PermissionCheck /></>}
       {(role === "compliance_officer" || role === "customer") && <Exports customer={role === "customer"} />}
+      {(role === "company_developer" || role === "compliance_officer") && <details className="feature-panel">
+        <summary>Integration tools</summary><Vault /><PermissionCheck />
+      </details>}
       {role === "partner_vendor" && <Empty>Open Partners & corrections to view the partner inbox.</Empty>}
     </div>
   </>;

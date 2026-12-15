@@ -1,7 +1,19 @@
+# Owner: Tabassum Islam Masratul
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, LargeBinary, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import MainBase
@@ -27,6 +39,21 @@ class Disclosure(MainBase):
     shared_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     payload_nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
     payload_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
+class DisclosureAttempt(MainBase):
+    __tablename__ = "partner_disclosure_attempts"
+    __table_args__ = (Index("ix_disclosure_attempts_company_time", "company_id", "occurred_at", "request_id"),)
+
+    company_id: Mapped[UUID] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(primary_key=True)
+    subject_id: Mapped[UUID] = mapped_column(ForeignKey("subjects.id"), index=True)
+    partner_id: Mapped[UUID] = mapped_column(ForeignKey("partner_directory.id"))
+    purpose: Mapped[str] = mapped_column(String(32))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str | None] = mapped_column(String(32))
+    disclosure_id: Mapped[UUID | None] = mapped_column(ForeignKey("partner_disclosures.id"))
+    evidence: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Correction(MainBase):
@@ -81,3 +108,23 @@ class PaymentEvent(MainBase):
 
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CustomerRightsNotice(MainBase):
+    __tablename__ = "customer_rights_notices"
+    __table_args__ = (
+        ForeignKeyConstraint(["company_id", "subject_id"], ["subjects.company_id", "subjects.id"]),
+        Index("ix_rights_notice_customer", "company_id", "subject_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    company_id: Mapped[UUID]
+    subject_id: Mapped[UUID]
+    correction_id: Mapped[UUID]
+    status: Mapped[str] = mapped_column(String(24))
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

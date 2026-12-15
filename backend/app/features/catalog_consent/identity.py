@@ -1,3 +1,4 @@
+# Owner: Anik Rahman
 import hashlib
 import hmac
 import json
@@ -173,12 +174,25 @@ def verify_login(body: Confirm, response: Response, db: Db) -> SessionInfo:
     if stored:
         account_id, expected = json.loads(stored)
         if hmac.compare_digest(expected, otp_digest(body.challenge, body.code)):
-            account = db.get(Account, UUID(account_id))
-            if account is not None:
+            with db.begin():
+                account = db.scalar(select(Account).where(Account.id == UUID(account_id)).with_for_update())
+                if account is None:
+                    raise HTTPException(401, "This account is unavailable. Sign in again.")
+                if account.role == Role.CUSTOMER:
+                    subject = db.get(Subject, account.subject_id) if account.subject_id else None
+                    if subject is None or subject.company_id != account.company_id:
+                        raise HTTPException(401, "This customer account is unavailable.")
+                    if subject.erased_at is not None:
+                        if not settings().demo_mode:
+                            raise HTTPException(401, "This customer account is unavailable.")
+                        fresh_subject = Subject(id=uuid4(), company_id=subject.company_id, display_name="Customer")
+                        db.add(fresh_subject)
+                        db.flush()
+                        account.subject_id = fresh_subject.id
                 actor = Actor(
                     actor_id=account.id, role=Role(account.role), company_id=account.company_id,
                     subject_id=account.subject_id,
                 )
-                issue_session(response, actor)
-                return SessionInfo(**actor.model_dump(), demo=settings().demo_mode)
+            issue_session(response, actor)
+            return SessionInfo(**actor.model_dump(), demo=False)
     raise HTTPException(401, "The code was incorrect, used, or expired. Sign in again for a new code.")
