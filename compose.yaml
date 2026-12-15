@@ -1,0 +1,57 @@
+name: dataghor-helper
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: helper
+      POSTGRES_USER: helper
+      POSTGRES_PASSWORD: ${HELPER_DB_PASSWORD:?Run python3 scripts/start-demo.py}
+    networks:
+      default:
+      middleware:
+        aliases: [padma-source]
+    volumes:
+      - source-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U helper -d helper"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  web:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://helper:${HELPER_DB_PASSWORD:?Run python3 scripts/start-demo.py}@db:5432/helper
+      HELPER_SECRET: ${HELPER_SECRET:?Run python3 scripts/start-demo.py}
+      DATAGHOR_API_ORIGIN: ${DATAGHOR_API_ORIGIN:-http://api:8000}
+      DATAGHOR_DASHBOARD_ORIGIN: ${DATAGHOR_DASHBOARD_ORIGIN:-http://localhost:13000}
+      DATAGHOR_SESSION_NAMESPACE: ${DATAGHOR_SESSION_NAMESPACE:-dataghor}
+      DATAGHOR_SMS_KEY: ${DATAGHOR_SMS_KEY:-}
+      DATAGHOR_COURIER_KEY: ${DATAGHOR_COURIER_KEY:-}
+      DATAGHOR_EXPORT_KEY: ${DATAGHOR_EXPORT_KEY:-}
+      DATAGHOR_COMPANY_KEY: ${DATAGHOR_COMPANY_KEY:?Provide an issued DataGhor company key}
+      DATAGHOR_TENANT_ID: ${DATAGHOR_TENANT_ID:?Provide a DataGhor company ID}
+      DATAGHOR_PARTNER_ID: ${DATAGHOR_PARTNER_ID:?Provide the courier partner ID}
+      HELPER_SCANNER_PASSWORD: ${HELPER_SCANNER_PASSWORD:-}
+      HELPER_SYNC_ENABLED: ${HELPER_SYNC_ENABLED:-true}
+      DATAGHOR_SOURCE: ${DATAGHOR_SOURCE:-padma-market}
+      HELPER_PORT: ${HELPER_PORT:-3001}
+      HELPER_ENTITLEMENT_LABEL: ${HELPER_ENTITLEMENT_LABEL:-Sandbox account}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/customers').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "127.0.0.1:${HELPER_PORT:-3001}:3001"
+    networks:
+      - default
+      - middleware
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  source-data:
+networks:
+  middleware:
+    external: true
+    name: ${DATAGHOR_NETWORK:-dataghor-helper-middleware_default}
