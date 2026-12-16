@@ -15,3 +15,7 @@ test-results/
 playwright-report/
 .DS_Store
 frontend/next-env.d.ts
+
+# Local coursework drafts and Word lock files
+/CSE471Assignment_01-Functional_Requirements*.docx
+~$*.docx

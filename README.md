@@ -1,6 +1,8 @@
 # DataGhor
 
-Privacy middleware and an operations dashboard for companies handling customer data. Company servers use a key to submit protected records and partner disclosures. DataGhor applies the integrated consent and sharing controls, stores encrypted backups, and gives operators a view of sync results and customer rights requests. The [functional requirements](CSE471Assignment_01-Functional_Requirements%20.docx) define the graded work for Modules 1 and 2.
+DataGhor checks whether a company may share customer data, records each decision and manages encrypted backups. Use Padma Market to send a request and the DataGhor dashboard to inspect what happened.
+
+[Feature walkthrough](docs/industry-walkthrough.md) · [External APIs](docs/providers.md) · [Team responsibilities](#who-owns-each-part)
 
 ## Run the paired storefront and dashboard
 
@@ -34,7 +36,7 @@ docker compose up --build --wait
 
 Open [DataGhor](http://localhost:3000). The demo selector offers **Company admin** and **Compliance reviewer**. Use **Sign in or register** for customer registration and password-plus-OTP. Local integration tests exercise the customer, partner, and platform admin fixtures in separate sessions. The two PostgreSQL services have separate volumes. The Dhaka volume represents a local stand-in for the intended storage location.
 
-The overview shows the signed-in role's real sync counts, requests requiring attention, and recent company disclosure decisions. Company admins can open **API keys** directly from this page. The [helper demo build context](docs/helper-demo-context.md) describes the separate storefront and how it should integrate with DataGhor.
+The overview shows the signed-in role's real sync counts, requests requiring attention, and recent company disclosure decisions. Company admins can open **API keys** directly from this page. See the [storefront setup](DataGhor-helper/README.md) for local demo settings.
 
 ## Connect a company app
 
@@ -83,7 +85,3 @@ In the private `.env`, configure `STRIPE_SECRET_KEY`, the three `STRIPE_PRICE_*`
 ## Demo integrations
 
 Evidence images go through file validation, encrypted storage, and manual review in the app. Porichoy OCR, live government submissions, and external partner delivery are outside the configured demo. Notices and acknowledgments are visible in the role-specific inboxes. The officer can record an Authority reference after handling the submission. Demo sign-in uses a local code by default. The [three-provider viva guide](docs/providers.md) shows how to configure and demonstrate OpenRouter scan explanations, Resend sign-in emails and a Supabase check for approved destinations. SMTP over TLS remains available outside demo mode. The privacy and storage workflows are tested with synthetic identities and records.
-
-## Industry walkthrough
-
-See the [Module 1 and 2 implementation follow-up](docs/modules-1-2-completion.md) and the [industry walkthrough and faculty responses](docs/industry-walkthrough.md). The paired dashboard on port 13000 uses this repository and displays activity from the helper's isolated middleware. Use **Control references** for direct links to the official provisions. The ordinary dashboard on port 3000 retains its own environment.

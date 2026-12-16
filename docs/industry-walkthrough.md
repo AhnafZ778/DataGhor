@@ -4,7 +4,7 @@ Open [Live walkthrough](http://localhost:3001/demo). Choose a chapter or use **F
 
 From the repository root, run `python3 DataGhor-helper/scripts/start-demo.py` to start the paired services. Run `python3 DataGhor-helper/scripts/start-demo.py --check` before presenting. **Use fresh customer** picks an unused synthetic customer without resetting either database.
 
-See the [implemented module changes](modules-1-2-completion.md) and the [baseline claim review](modules-1-2-claim-review.md).
+[Find the code](#where-to-find-the-code) · [External APIs](providers.md) · [Faculty questions](#faculty-responses)
 
 ## What to show
 
@@ -18,6 +18,20 @@ See the [implemented module changes](modules-1-2-completion.md) and the [baselin
 | **Request erasure** | In the reviewer view, optionally add a proceeding hold and release it. Wait for erasure verification. The storefront shows zero orders and the trace retains the erasure acknowledgments. |
 
 The [paired DataGhor dashboard](http://localhost:13000) has the full workspaces. Use **Catalog & consent** to show scanner findings, **Storage & retention** for receipt verification and the separate VAT fixture, and **Control references** for the faculty responses. The regular customer preview still shows the bilingual notices and lets you dispute a refused correction.
+
+## Where to find the code
+
+Start with the [walkthrough controls](../DataGhor-helper/app/demo/walkthrough.tsx). Follow the request through the [storefront API route](../DataGhor-helper/app/api/%5B%5B...path%5D%5D/route.ts) and [DataGhor client](../DataGhor-helper/lib/dataghor.ts). The table shows where the server handles each feature.
+
+| Feature | What to point out | Code |
+| --- | --- | --- |
+| Source scan | The scanner reads a restricted view of the storefront database. The reviewer chooses a rule for each field. | [Scanner](../backend/app/features/catalog_consent/scanner.py) · [Review controls](../frontend/src/features/catalog-consent/workspace.tsx) |
+| Backup and tokenization | A token replaces the original identifier. The backup worker checks the stored version before confirming the copy. | [Vault](../backend/app/features/secure_access/vault.py) · [Backup worker](../backend/app/features/storage_retention/services.py) |
+| Consent | Changing delivery consent creates a receipt. Promotional SMS has a separate permission. | [Consent choice](../backend/app/features/catalog_consent/router.py) · [Receipt](../backend/app/features/storage_retention/services.py) |
+| Partner sharing | The permission preview shows a decision. Sending to a courier also checks the partner’s status. | [Preview](../backend/app/features/secure_access/access_keys.py) · [Disclosure](../backend/app/features/partner_corrections/router.py) |
+| Corrections | The reviewer decides the request. The recipient acknowledges an approved update. | [Corrections](../backend/app/features/partner_corrections/corrections.py) · [Acknowledgment](../backend/app/features/partner_corrections/router.py) |
+| Retention | The worker tracks erasure and waits for required acknowledgments. | [Erasure and holds](../backend/app/features/storage_retention/retention.py) |
+| Customer export | The reviewer releases a completed snapshot for PDF or JSON download. | [Export routes](../backend/app/features/secure_access/exports.py) |
 
 ## Module 3 · Export protection and incidents
 
@@ -38,11 +52,9 @@ Padma Market calls the API from its server. The dashboard reads persisted decisi
 | Choose rights and safeguards together and select a designated significant fiduciary. | The ceilings appear separately. A prior rights case prompts the officer to check for recurrence. A blocked export alone establishes no violation. |
 | Download the timeline. | Match the request ID, policy outcome and assessment to the dashboard. Customer fields appear as category names only. |
 
-Malformed requests and invalid credentials fail before a tenant policy decision. A service outage can prevent a decision from being persisted. The helper treats an unconfirmed response as pending. Use the same request ID to reconcile it. The gateway protects integrated release paths only. Separate investigations of account logins and the former family claims portal remain outside the revised Module 3 pilot.
+Malformed requests and invalid credentials fail before a tenant policy decision. A service outage can prevent a decision from being persisted. The helper treats an unconfirmed response as pending. Use the same request ID to reconcile it. The gateway protects integrated release paths only.
 
 ## Faculty responses
-
-The comments below are anchored in the [original requirements document](../CSE471Assignment_01-Functional_Requirements%20.docx).
 
 | Comment | Answer and evidence |
 | --- | --- |
