@@ -1,9 +1,10 @@
 "use client";
 
 import { ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { request } from "@/components/api";
+import { Journey } from "./journey";
 import { sources } from "@/components/legal-sources";
 import { dhakaTime, Feedback, Field, useAction, useRead } from "@/components/feature";
 
@@ -59,9 +60,15 @@ function Case({ row, reviewer, reload, destination, selected }: {
   }
   return <details className="feature-row" open={selected || undefined}>
     <summary>{route} · {row.status} · {reason} · {dhakaTime(row.created_at)}</summary>
+    {!decision.nature && <Journey
+      start={{title:decision.source ?? route, note:route + " · " + (decision.count ?? "Unknown") + " requested"}}
+      check={{title:"DataGhor", note:reason}}
+      end={{title:destination ?? (decision.destination==="external"?"External destination":"Recipient"),
+        note:decision.released==="yes" ? "Released to inbox" : decision.released==="no" ? "No fields released" : "Release unconfirmed"}}
+      status={decision.released==="yes"?"approved":decision.released==="no"?"blocked":"waiting"}/>}
     <p>Request <code>{row.id}</code></p>
-    <p>{decision.source ?? "Reported incident"} → {destination ?? decision.destination ?? "Unknown recipient"} · {decision.count ?? "Unknown"} records · Released {decision.released}</p>
-    <p>{decision.fields.map(label).join(", ")} {decision.policy && <> · {label(decision.purpose ?? "")} · {decision.policy}{decision.limit && <> · Limit {decision.limit}</>}{decision.mask_name && " · Name masking enabled"}</>}</p>
+    {decision.nature && <p>Reported incident · {decision.count ?? "Unknown"} records · Released {decision.released}</p>}
+    <p><strong>{decision.released === "yes" ? "Released fields" : "Requested fields"}</strong> · {decision.fields.map(label).join(", ")} {decision.policy && <> · {label(decision.purpose ?? "")} · {decision.policy}{decision.limit && <> · Limit {decision.limit}</>}{decision.mask_name && " · Name masking enabled"}</>}</p>
     {decision.consent && <p>Consent {decision.consent}{decision.receipt && <> · Receipt {decision.receipt}</>}</p>}
     {row.key_id && <p>Service key ID <code>{row.key_id}</code></p>}
     {decision.occurred_at && <p>Occurred {dhakaTime(decision.occurred_at)}</p>}
@@ -149,9 +156,6 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
   const feed = useRead<Feed>(base + "/reviews?offset=" + offset + (query ? "&request_id=" + encodeURIComponent(query) : pending ? "&pending=true" : ""), true, undefined, 5000);
   const report = useAction(feed.reload);
   const data = feed.data;
-  useEffect(() => {
-    if (initial && window.location.hash === "#protection") document.getElementById("protection")?.scrollIntoView();
-  }, [initial]);
   return <section id="protection" className="feature-panel" style={{ overflowWrap: "anywhere", scrollMarginTop: 90, marginTop: "var(--space)" }}>
     <h2><ShieldCheck size={19} aria-hidden /> Disclosure gateway & incidents</h2>
     <Feedback error={feed.error || report.error} message={report.message} loading={feed.loading} />
@@ -159,7 +163,7 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
       <form className="row-actions" onSubmit={event => {
         event.preventDefault();
         setOffset(0);
-        setQuery(String(new FormData(event.currentTarget).get("id")).trim());
+        setQuery(String(new FormData(event.currentTarget).get("id")).trim().toLowerCase());
       }}>
         <input className="feature-select" style={{ width: "min(100%, 22rem)" }} name="id" placeholder="Request ID" aria-label="Request ID" defaultValue={query} />
         <button className="data-button secondary">Find request</button>
@@ -172,6 +176,7 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
           setPending(false);
           setQuery("");
           const url = new URL(window.location.href);
+          if (url.searchParams.has("case")) url.searchParams.set("view", "requests");
           url.searchParams.delete("case");
           window.history.replaceState(null, "", url);
         }}>All requests</button>}
@@ -214,7 +219,7 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
       </form>
     </details>}
     {data?.rows.length === 0 && <p>{query ? "No matching request." : pending ? "No open cases." : "No gateway requests yet."}</p>}
-    {data?.rows.map(row => <Case key={row.id} row={row} reviewer={reviewer} selected={query === row.id}
+    {data?.rows.filter(row=>!query || query===row.id).map(row => <Case key={row.id} row={row} reviewer={reviewer} selected={query === row.id}
       destination={data.partners.find(p => p.id === row.partner_id)?.name} reload={feed.reload} />)}
     <div className="row-actions">
       {offset > 0 && <button className="data-button secondary" onClick={() => setOffset(offset - 25)}>Previous</button>}

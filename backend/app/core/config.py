@@ -1,3 +1,4 @@
+import re
 from functools import lru_cache
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
@@ -11,7 +12,7 @@ class ScanConnection(BaseModel):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="DATAGHOR_", env_ignore_empty=True)
+    model_config = SettingsConfigDict(env_prefix="DATAGHOR_", env_ignore_empty=True, hide_input_in_errors=True)
 
     main_db: str = "postgresql+psycopg://dataghor@localhost:5432/dataghor"
     dhaka_db: str = "postgresql+psycopg://dataghor@localhost:5433/dataghor"
@@ -32,11 +33,35 @@ class Settings(BaseSettings):
     stripe_price_enterprise: str = Field("", validation_alias=AliasChoices("STRIPE_PRICE_ENTERPRISE"))
     openrouter_api_key: SecretStr | None = Field(None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
     openrouter_model: str = "openai/gpt-4o-mini"
+    resend_api_key: SecretStr | None = Field(None, validation_alias="RESEND_API_KEY")
+    resend_from: str | None = None
+    resend_demo_recipient: str | None = None
+    supabase_url: str | None = None
+    supabase_publishable_key: SecretStr | None = None
+    supabase_destinations: bool = False
     smtp_host: str | None = None
     smtp_port: int = 465
     smtp_from: str | None = None
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def check_providers(self):
+        if self.resend_api_key or self.resend_from or self.resend_demo_recipient:
+            if not self.resend_api_key or not self.resend_from:
+                raise ValueError("Resend requires both a key and a sender.")
+            for address in (self.resend_from, self.resend_demo_recipient):
+                if address and not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", address):
+                    raise ValueError("Use a single plain email address for Resend.")
+            if self.resend_demo_recipient and self.resend_demo_recipient.lower().endswith(".test"):
+                raise ValueError("Helper test accounts must use local verification.")
+        if self.supabase_destinations:
+            if not re.fullmatch(r"https://[a-z0-9]{20}\.supabase\.co/?", self.supabase_url or ""):
+                raise ValueError("Use the HTTPS Supabase project URL.")
+            key = self.supabase_publishable_key
+            if not key or not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key.get_secret_value()):
+                raise ValueError("Use a Supabase publishable key for the destination list.")
+        return self
 
     @model_validator(mode="after")
     def require_demo_secret(self):

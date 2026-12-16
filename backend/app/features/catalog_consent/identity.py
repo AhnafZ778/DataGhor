@@ -3,8 +3,6 @@ import hashlib
 import hmac
 import json
 import secrets
-import smtplib
-from email.message import EmailMessage
 from functools import lru_cache
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -18,11 +16,12 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.access import Db
 from app.core.auth import SessionInfo, issue_session
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.contracts import Actor, Role
 from app.core.demo import COMPANY_ID
 from app.core.models import Company, Subject
 from app.features.catalog_consent.models import Account, CompanyApplication
+from app.features.catalog_consent.otp import send_code
 from app.features.storage_retention.services import seal_payload
 
 router = APIRouter(prefix="/session", tags=["Registration and sign-in"])
@@ -30,6 +29,7 @@ Email = Annotated[str, StringConstraints(
     strip_whitespace=True, to_lower=True, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$",
 )]
 Secret = Annotated[str, StringConstraints(min_length=10, max_length=128)]
+# Redis expires the challenge after five minutes.
 OTP_LIFETIME = 300
 
 
@@ -122,20 +122,20 @@ def register(body: Registration, db: Db) -> dict:
     return {"registered": True, "role": role}
 
 
+def local_challenge(config: Settings, email: str) -> bool:
+    """Only an explicitly selected demo inbox can receive a real OTP.
+
+    The storefront signs in synthetic accounts via the local code. Do not
+    switch those accounts to real email when a provider key is installed.
+    """
+    if not config.demo_mode:
+        return False
+    recipient = config.resend_demo_recipient
+    return not recipient or email.lower() != recipient.lower()
+
+
 def send_otp(email: str, code: str) -> None:
-    config = settings()
-    if not config.smtp_host or not config.smtp_from:
-        raise HTTPException(503, "OTP delivery has not been configured.")
-    message = EmailMessage()
-    message["From"], message["To"], message["Subject"] = config.smtp_from, email, "DataGhor verification"
-    message.set_content(f"Your DataGhor verification code is {code}. It expires in five minutes.")
-    try:
-        with smtplib.SMTP_SSL(config.smtp_host, config.smtp_port, timeout=8) as mail:
-            if config.smtp_username and config.smtp_password:
-                mail.login(config.smtp_username, config.smtp_password.get_secret_value())
-            mail.send_message(message)
-    except (OSError, smtplib.SMTPException) as exc:
-        raise HTTPException(503, "OTP delivery failed. Please try again.") from exc
+    send_code(settings(), email, code)
 
 
 @router.post("/login")
@@ -156,7 +156,7 @@ def begin_login(body: SignIn, request: Request, db: Db) -> Challenge:
         if not check_password(body.password, account.password_hash):
             raise HTTPException(401, "Email or password is incorrect.")
         challenge, code = uuid4(), f"{secrets.randbelow(1_000_000):06d}"
-        demo = settings().demo_mode
+        demo = local_challenge(settings(), account.email)
         if not demo:
             send_otp(account.email, code)
         redis.setex(f"otp:{challenge}", OTP_LIFETIME, json.dumps([str(account.id), otp_digest(challenge, code)]))

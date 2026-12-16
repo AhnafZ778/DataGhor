@@ -19,7 +19,7 @@ from app.core.contracts import Actor, Category, Purpose, RecordRef, Role, Servic
 from app.core.models import Subject
 from app.features.catalog_consent.models import Account, Consent
 from app.features.gateway import authorize, record, reserve
-from app.features.integration.models import SourceLink
+from app.features.integration import SourceLink, destination_denial
 from app.features.partner_corrections.billing import router as billing
 from app.features.partner_corrections.corrections import router as correction
 from app.features.partner_corrections.evidence import ShareResult, capture_evidence, decision_view
@@ -198,7 +198,7 @@ def company_share(partner_id: UUID, body: CompanyShare, credentials: CompanyCred
         attempt = DisclosureAttempt(
             company_id=company, request_id=body.request_id, subject_id=subject.id,
             partner_id=partner.id, purpose=body.purpose, occurred_at=review.created_at,
-            reason=sharing_denial(partner, consent),
+            reason=sharing_denial(partner, consent) or destination_denial(company, partner.id),
         )
         fields = []
         if attempt.reason is None:
@@ -224,7 +224,7 @@ def company_share(partner_id: UUID, body: CompanyShare, credentials: CompanyCred
             **policy, "allowed": allowed, "reason": attempt.reason or "approved",
             "released": "yes" if allowed else "no", "fields": fields if allowed else policy["fields"],
             "receipt": attempt.evidence["receipt_sequence"], "consent": attempt.evidence["consent"],
-        }, high_risk=attempt.reason in {"storage_unavailable", "field_not_authorized", "partner_blocked"})
+        }, high_risk=attempt.reason in HIGH_RISK_DENIALS)
         return decision_view(attempt)
 
 
@@ -235,7 +235,7 @@ def disclosures(actor: CurrentActor, db: Db, disclosure_id: UUID | None = None) 
         Disclosure.company_id == company, Partner.company_id == company,
     )
     if actor.role == Role.PARTNER_VENDOR:
-        q = q.where(Disclosure.partner_id == actor.partner_id, Partner.state == "active")
+        q = approved_partner_query(q, company, actor.partner_id)
     if disclosure_id is not None:
         q = q.where(Disclosure.id == disclosure_id)
     rows = db.execute(q.order_by(Disclosure.shared_at.desc()).limit(100))
@@ -286,7 +286,7 @@ def partner_inbox(actor: CurrentActor, db: Db, pending: bool = False, source: st
         query = query.where(Notice.acknowledged_at.is_(None)).order_by(Notice.delivered_at, Notice.action_id)
     else:
         query = query.order_by(Notice.delivered_at.desc(), Notice.action_id)
-    rows = db.scalars(query.limit(100))
+    rows = visible_notices(db, query, company, actor.partner_id)
     result = []
     for row in rows:
         correction = db.get(Correction, row.action_id) if row.action_type == "correction" else None
@@ -377,3 +377,29 @@ def explain(finding_id: UUID, body: Explain, actor: CurrentActor, services: Regi
     language = int(body.language == "bn")
     reason = " ".join(reasons[indicator][language] for indicator in indicators or ["metadata_only"])
     return {"explanation": reason, "category": finding.suggested_category, "source": "Rules", "requires_review": True}
+
+
+HIGH_RISK_DENIALS = {
+    "storage_unavailable", "field_not_authorized", "partner_blocked",
+    "destination_check_unavailable", "destination_not_approved",
+}
+
+
+def approved_partner_query(query, company: UUID, partner: UUID | None):
+    """A previous approval is not a permanent grant to retrieve the payload."""
+    if partner is None:
+        raise HTTPException(403, "Partner required.")
+    if denial := destination_denial(company, partner):
+        status = 503 if denial == "destination_check_unavailable" else 403
+        raise HTTPException(status, denial.replace("_", " ").capitalize())
+    return query.where(Disclosure.partner_id == partner, Partner.state == "active")
+
+
+def visible_notices(db: Session, query, company: UUID, partner: UUID | None):
+    """Hold corrections during a denial. Deletion instructions must still reach the partner."""
+    rows = list(db.scalars(query.limit(100)))
+    if any(row.action_type == "correction" for row in rows):
+        if partner is None or destination_denial(company, partner):
+            # A null correction would tell the helper to erase its copy, so defer the whole row.
+            return db.scalars(query.where(Notice.action_type == "deletion").limit(100))
+    return rows

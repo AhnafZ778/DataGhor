@@ -1,8 +1,8 @@
 # DataGhor Modules 1–3 industry walkthrough
 
-Open [Live walkthrough](http://localhost:3001/demo). The left column runs real storefront actions. The right column follows the selected customer's DataGhor events and shows the same request ID for each handoff. **Review this customer** opens the scoped operator view on the paired dashboard. The storefront, DataGhor and encrypted backup use separate local databases. Billing entitlement, Dhaka location and courier delivery are local fixtures.
+Open [Live walkthrough](http://localhost:3001/demo). Choose a chapter or use **Find a feature**. Follow the request from the shop to DataGhor and the recipient. **Replay flow** repeats just the animation. **API & code** shows the route and handler, and **Activity** opens the event log. **Review this customer** opens the scoped operator view on the paired dashboard. The storefront, DataGhor and encrypted backup use separate local databases. Billing entitlement, Dhaka location and courier delivery are local fixtures.
 
-From the sibling `DataGhor-helper` folder, run `python3 scripts/start-demo.py` to start the paired services. Run `python3 scripts/start-demo.py --check` before presenting. **Use fresh customer** picks an unused synthetic customer without resetting either database.
+From the repository root, run `python3 DataGhor-helper/scripts/start-demo.py` to start the paired services. Run `python3 DataGhor-helper/scripts/start-demo.py --check` before presenting. **Use fresh customer** picks an unused synthetic customer without resetting either database.
 
 See the [implemented module changes](modules-1-2-completion.md) and the [baseline claim review](modules-1-2-claim-review.md).
 
@@ -11,9 +11,9 @@ See the [implemented module changes](modules-1-2-completion.md) and the [baselin
 | Act in Padma Market | Show the result |
 | --- | --- |
 | **Protect record** | The customer links to DataGhor. The identity field becomes a token. The worker confirms a specific encrypted backup version. |
-| **Grant delivery consent**, then **Send to courier** | Find the numbered consent receipt and allowed request in **Courier decisions**. Expand **API evidence** to see the recorded API route and the names of fields that contained values. The receiving copy count increases. **Retry same request** keeps the ID and count. |
+| **Courier delivery → Grant delivery consent**, then **Send to courier** | Find the numbered consent receipt and allowed request in **Courier decisions**. Expand **API evidence** to see the recorded API route and the names of fields that contained values. The receiving copy count increases. **Retry same request** keeps the ID and count. |
 | **Withdraw delivery consent**, then **Send to courier** | Compare the blocked decision with the earlier allowed one. Each keeps the receipt DataGhor checked at the time. The receiving copy count stays the same. |
-| **Request address correction**, then **Review this customer** | The bundled synthetic evidence opens in the reviewer view. Approve the correction. Watch the storefront address change, the source and courier acknowledge the correction, and the encrypted backup confirm a new version. |
+| **Address correction → Request address correction**, then **Review in DataGhor** | The bundled synthetic evidence opens in the reviewer view. Approve the correction. Watch the storefront address change, the source and courier acknowledge the correction, and the encrypted backup confirm a new version. |
 | **Request export** | Approve release once the storefront snapshot arrives. Download the PDF or JSON from the walkthrough. |
 | **Request erasure** | In the reviewer view, optionally add a proceeding hold and release it. Wait for erasure verification. The storefront shows zero orders and the trace retains the erasure acknowledgments. |
 
@@ -21,7 +21,7 @@ The [paired DataGhor dashboard](http://localhost:13000) has the full workspaces.
 
 ## Module 3 · Export protection and incidents
 
-1. Grant delivery consent in Padma Market and choose **Send masked delivery** under **Staff export**. The helper sends source references to `POST /api/v1/protection/exports`. The scoped key permits up to 25 customers per request. Each customer must have active delivery permission. The approved courier inbox receives the customer reference, masked name and address.
+1. Grant delivery consent in Padma Market and choose **Send masked delivery** in **Staff exports → Export options**. The helper sends source references to `POST /api/v1/protection/exports`. The scoped key permits up to 25 customers per request. Each customer must have active delivery permission. The approved courier inbox receives the customer reference, masked name and address.
 2. Choose **Request bulk export**. Read the live record count, zero released records and policy version. The destination check runs first. Retrying the same request keeps one decision and one case.
 3. Follow the review link as **Compliance reviewer**. Open **Disclosure gateway & incidents**. Ordinary courier requests have their own **Trace** links. Check the request ID against the helper. Download the redacted timeline and inspect **Coverage**. It shows linked records and configured routes. DataGhor cannot see direct database reads outside its API.
 4. Revoke the staff key and try another export. Authentication now fails. **Send to courier** still works with the separate courier credential. Run `python3 scripts/start-demo.py --no-build` in the helper folder to issue a replacement for the next demonstration.

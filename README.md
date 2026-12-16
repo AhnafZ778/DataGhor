@@ -4,16 +4,25 @@ Privacy middleware and an operations dashboard for companies handling customer d
 
 ## Run the paired storefront and dashboard
 
-The [helper branch](https://github.com/AhnafZ778/DataGhor/tree/helper) contains Padma Market. Keep it in a separate checkout beside the main DataGhor folder. From the directory containing your DataGhor checkout, run these commands with Docker Compose and Python 3 available.
+Padma Market, the dashboard and the API are all on `main`. Install Python 3 and Docker with Compose, then start Docker. A new teammate can run these commands from any parent folder.
 
 ```sh
-git clone --branch helper --single-branch https://github.com/AhnafZ778/DataGhor.git DataGhor-helper
-cd DataGhor-helper
-python3 scripts/start-demo.py
-python3 scripts/start-demo.py --check
+git clone https://github.com/AhnafZ778/DataGhor.git
+cd DataGhor
+python3 DataGhor-helper/scripts/start-demo.py
 ```
 
-Open the [storefront walkthrough](http://localhost:3001/demo) and [paired dashboard](http://localhost:13000). Use **Protect record**, grant delivery consent and send to the courier. Withdraw consent and send a fresh request to compare the two decisions. The [walkthrough guide](docs/industry-walkthrough.md) covers the remaining features.
+If you already have the repository on `main`, run `git pull --ff-only` in it and use the last command. If you ran the old two-folder demo on this computer, [keep your existing local configuration](DataGhor-helper/README.md#moving-an-existing-demo) before starting it here.
+
+| What you want to see | Where to open the code | Where to run it |
+| --- | --- | --- |
+| Padma Market, the flow map and the courier | [DataGhor-helper/app/demo](DataGhor-helper/app/demo/) and [the API client](DataGhor-helper/lib/dataghor.ts) | [Live walkthrough](http://localhost:3001/demo) |
+| DataGhor dashboard | [frontend/src](frontend/src/) | [Dashboard](http://localhost:13000) |
+| API routes and privacy rules | [backend/app/features](backend/app/features/) | [API docs](http://localhost:18080/docs) |
+
+Open this repository in VS Code. The videos show **DataGhor-helper** beside **DataGhor**. Here, expand **DataGhor-helper** inside the repository. All the paths inside it are the same.
+
+Check the running demo with `python3 DataGhor-helper/scripts/start-demo.py --check`. Use **Protect record**, grant delivery consent and send to the courier. Withdraw consent and send a fresh request to compare the two decisions. The [walkthrough guide](docs/industry-walkthrough.md) covers the remaining features.
 
 ## Run the standalone demo
 
@@ -73,7 +82,7 @@ In the private `.env`, configure `STRIPE_SECRET_KEY`, the three `STRIPE_PRICE_*`
 
 ## Demo integrations
 
-Evidence images go through file validation, encrypted storage, and manual review in the app. Porichoy OCR, live government submissions, and external partner delivery are outside the configured demo. Notices and acknowledgments are visible in the role-specific inboxes. The officer can record an Authority reference after handling the submission. OTPs use a local fixture in demo mode. The server also supports SMTP over TLS when configured. `OPENROUTER_API_KEY` enables live sanitized scan explanations. The privacy and storage workflows are tested with synthetic identities and records.
+Evidence images go through file validation, encrypted storage, and manual review in the app. Porichoy OCR, live government submissions, and external partner delivery are outside the configured demo. Notices and acknowledgments are visible in the role-specific inboxes. The officer can record an Authority reference after handling the submission. Demo sign-in uses a local code by default. The [three-provider viva guide](docs/providers.md) shows how to configure and demonstrate OpenRouter scan explanations, Resend sign-in emails and a Supabase check for approved destinations. SMTP over TLS remains available outside demo mode. The privacy and storage workflows are tested with synthetic identities and records.
 
 ## Industry walkthrough
 

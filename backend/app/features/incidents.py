@@ -14,7 +14,7 @@ from app.core.contracts import Purpose, Role
 from app.core.models import Subject
 from app.features.catalog_consent.models import CompanyApplication, Consent
 from app.features.gateway import Review, authorize, event, record, reserve
-from app.features.integration.models import SourceLink
+from app.features.integration import SourceLink, destination_denial
 from app.features.integration.router import Source
 from app.features.partner_corrections.models import Partner
 from app.features.partner_corrections.router import store_disclosure
@@ -76,14 +76,14 @@ def evaluate(db, actor, body, scope, services):
     ))
     if permitted != len(subjects):
         return "Missing delivery permission"
+    if denial := destination_denial(actor.company_id, partner.id):
+        return denial.replace("_", " ").capitalize()
     try:
         with db.begin_nested():
             for subject in subjects:
                 store_disclosure(db, subject, partner, body.purpose, actor, services, mask_name=scope.mask_name)
     except HTTPException as error:
-        if error.status_code != 403:
-            raise
-        return "Protected field unavailable for this purpose"
+        return disclosure_failure(error)
     return None
 
 
@@ -255,3 +255,9 @@ def respond(request_id: UUID, body: Action, actor: CurrentActor, db: Db):
             entry["assessment"] = row.assessment
         row.events = [*row.events, entry]
         return review_view(row)
+
+
+def disclosure_failure(error: HTTPException) -> str:
+    if error.status_code == 403:
+        return "Protected field unavailable for this purpose"
+    raise error

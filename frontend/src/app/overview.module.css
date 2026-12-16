@@ -84,3 +84,6 @@
   .activity { grid-template-columns: 1fr; }
   .outcome { justify-self: start; }
 }
+
+.focused header { display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px; align-items:center; }
+.focused h1 { font-size:clamp(1.85rem,3vw,2.45rem); }

@@ -94,7 +94,9 @@ def observe(
             event("DataGhor", "Delivery consent", "Granted" if granted else "Withdrawn",
                   datetime.fromisoformat(receipt.payload["occurred_at"]), f"Receipt {receipt.sequence}")
 
-        reasons = {"consent_missing": "Blocked · no active consent", "partner_blocked": "Blocked · partner blocked",
+        reasons = {"destination_not_approved": "Blocked · destination not approved",
+                   "destination_check_unavailable": "Blocked · destination check unavailable",
+                   "consent_missing": "Blocked · no active consent", "partner_blocked": "Blocked · partner blocked",
                    "partner_paused": "Blocked · partner paused", "field_not_authorized": "Blocked · field purpose mismatch"}
         filters = [DisclosureAttempt.purpose == "home_delivery"]
         if partner_id is not None:

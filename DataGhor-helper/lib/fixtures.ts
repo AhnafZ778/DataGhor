@@ -1,0 +1,1 @@
+export const DEMO_CUSTOMER_COUNT = 1205;

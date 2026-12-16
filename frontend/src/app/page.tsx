@@ -2,12 +2,14 @@
 
 import { Activity as ActivityIcon, ArrowRight, CircleAlert, Database, KeyRound, Layers3, ShieldCheck, Waypoints } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 
 import { request } from "@/components/api";
 import { dhakaTime } from "@/components/feature";
 import { roles, useSession, type Role } from "@/components/session";
 
+import { ShopLink } from "./journey";
 import { Protection } from "./protection";
 import styles from "./overview.module.css";
 
@@ -62,6 +64,7 @@ function Dashboard({ role }: { role: Role }) {
         <p className={styles.context}>{snapshot?.company ? snapshot.company + " · " : ""}{roles[role]}</p>
         <h1>Data protection overview</h1>
         <div className="row-actions">
+          {operator && <ShopLink/>}
           {role === "company_developer" && <Link className="data-link" href="/secure-access">
             <KeyRound size={17} aria-hidden /> API keys
           </Link>}
@@ -117,21 +120,46 @@ function Dashboard({ role }: { role: Role }) {
             </li>)}</ul>}
         </section>
       </div>}
-      {operator && <Protection reviewer={role === "compliance_officer"} initial={new URLSearchParams(window.location.search).get("case") ?? ""} />}
+      {operator && <Protection reviewer={role === "compliance_officer"} initial="" />}
     </>}
 
   </>;
 }
 
 export default function Overview() {
-  const { actor, loading } = useSession();
+  return <Suspense fallback={<p role="status">Loading workspace…</p>}><OverviewContent/></Suspense>;
+}
+
+function OverviewContent() {
+  const { actor, loading, demoEnabled, selectRole } = useSession();
+  const [switching,setSwitching] = useState(false);
+  const [failed,setFailed] = useState(false);
+  const params = useSearchParams();
+  const caseId = params.get("case")?.toLowerCase() ?? "";
+  if ((caseId || params.get("view")==="requests") && (actor?.role === "compliance_officer" || actor?.role === "company_developer")) {
+    return <div className={styles.focused}>
+      <header><h1>{caseId ? "Request trace" : "Request history"}</h1><Link className="data-link secondary" href="/">Back to overview</Link></header>
+      <Protection key={actor.actor_id + caseId} reviewer={actor.role==="compliance_officer"} initial={caseId}/>
+    </div>;
+  }
   if (actor) return <Dashboard key={actor.actor_id + ":" + actor.subject_id} role={actor.role} />;
   return <header className={styles.heading}>
     <div className={styles.headline}>
       <h1>Data protection overview</h1>
       {loading ? <p role="status">Loading workspace…</p> : <>
         <p>Sign in to see your protection status, requests, and API activity.</p>
-        <Link href="/sign-in" className="data-link">Sign in or register</Link>
+        <div className="row-actions">
+          {demoEnabled && <button className="data-button" disabled={switching} onClick={async()=>{
+            setFailed(false);
+            setSwitching(true);
+            try { await selectRole("compliance_officer"); }
+            catch { setFailed(true); }
+            finally { setSwitching(false); }
+          }}>Continue as compliance reviewer</button>}
+          <Link href="/sign-in" className="data-link secondary">Sign in or register</Link>
+          <ShopLink/>
+        </div>
+        {failed && <p role="alert">Could not open the reviewer session. Please try again.</p>}
       </>}
     </div>
     <div className={styles.instrument} aria-hidden="true" />

@@ -117,6 +117,8 @@ def read_overview(actor: CurrentActor, db: Db, response: Response) -> Overview:
         labels = {"identity_check": "Identity check", "home_delivery": "Home delivery", "promo_sms": "Promotional SMS"}
         outcomes = {
             "approved": "Disclosed to partner inbox",
+            "destination_not_approved": "Destination not approved",
+            "destination_check_unavailable": "Destination check unavailable",
             "consent_missing": "Blocked by consent",
             "partner_blocked": "Partner blocked",
             "field_not_authorized": "Field unavailable",

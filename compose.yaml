@@ -2,7 +2,7 @@ name: dataghor-course
 
 x-backend: &backend
   build: ./backend
-  environment:
+  environment: &backend-env
     DATAGHOR_DEMO_MODE: ${DATAGHOR_DEMO_MODE:-false}
     DATAGHOR_SECURE_COOKIES: ${DATAGHOR_SECURE_COOKIES:-false}
     DATAGHOR_MAIN_DB: postgresql+psycopg://dataghor:${DATAGHOR_POSTGRES_PASSWORD:?Run python3 scripts/setup-demo.py}@main-db:5432/dataghor
@@ -25,7 +25,6 @@ x-backend: &backend
     DATAGHOR_SMTP_USERNAME: ${DATAGHOR_SMTP_USERNAME:-}
     DATAGHOR_SMTP_PASSWORD: ${DATAGHOR_SMTP_PASSWORD:-}
     DATAGHOR_SMTP_FROM: ${DATAGHOR_SMTP_FROM:-}
-    OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     DATAGHOR_RECEIPT_KEY: ${DATAGHOR_RECEIPT_KEY:?Run python3 scripts/setup-demo.py}
   depends_on:
     main-db:
@@ -65,6 +64,15 @@ services:
       retries: 10
   api:
     <<: *backend
+    environment:
+      <<: *backend-env
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      DATAGHOR_RESEND_FROM: ${DATAGHOR_RESEND_FROM:-}
+      DATAGHOR_RESEND_DEMO_RECIPIENT: ${DATAGHOR_RESEND_DEMO_RECIPIENT:-}
+      DATAGHOR_SUPABASE_URL: ${DATAGHOR_SUPABASE_URL:-}
+      DATAGHOR_SUPABASE_PUBLISHABLE_KEY: ${DATAGHOR_SUPABASE_PUBLISHABLE_KEY:-}
+      DATAGHOR_SUPABASE_DESTINATIONS: ${DATAGHOR_SUPABASE_DESTINATIONS:-false}
     command:
       - sh
       - -ec
