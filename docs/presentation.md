@@ -4,7 +4,7 @@ For a live Prisma Postgres source, follow [Import selected Padma customer fields
 
 Run `python3 scripts/present.py` once from the repository root to build the images. Run `python3 scripts/present.py --stop` to stop them. For a faster start in class, run `python3 scripts/present.py --no-build`. Rebuild after changing code. The first launch creates the local demo accounts and sample data. Starting alone does not connect the store.
 
-This presentation uses separate Docker projects, volumes, credentials and browser sessions. The regular automatic walkthrough on ports 3001 and 13000 is still available. Keep the ignored `.env.presentation` private. Only use the synthetic local demo on a trusted machine. The role selector and test entitlement simulate an approved company.
+This presentation uses separate Docker projects, volumes, credentials and browser sessions. The regular automatic walkthrough on ports 3001 and 13000 is still available. Keep the root `.env` private. Only use the synthetic local demo on a trusted machine. The role selector and test entitlement simulate an approved company.
 
 ## How does DataGhor know the count?
 

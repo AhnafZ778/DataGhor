@@ -7,6 +7,8 @@ import tempfile
 import warnings
 from pathlib import Path
 
+from env_profiles import Profile, migrate
+
 ROOT = Path(__file__).resolve().parents[1]
 EMAIL = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
 FIELDS = {
@@ -26,10 +28,11 @@ FIELDS = {
 }
 
 
-def update(path, values):
+def update(path, values, prefix):
     lines = path.read_text().splitlines()
-    if "DATAGHOR_DEMO_MODE=true" not in lines:
+    if prefix + "DATAGHOR_DEMO_MODE=true" not in lines:
         raise SystemExit("This tool only configures local demos with DATAGHOR_DEMO_MODE=true.")
+    values = {prefix + key: value for key, value in values.items()}
     kept = [line for line in lines if line.partition("=")[0].strip() not in values]
     kept.extend(f"{name}={value}" for name, value in values.items())
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, prefix=path.name + ".tmp", delete=False) as out:
@@ -80,11 +83,13 @@ def main():
     parser.add_argument("--standalone", action="store_true", help="Use the separate port 3000 demo")
     parser.add_argument("--disable", action="store_true", help="Remove the selected provider settings")
     args = parser.parse_args()
-    path = ROOT / ".env" if args.standalone else ROOT / "DataGhor-helper" / ".middleware.env"
+    migrate(ROOT)
+    path = ROOT / ".env"
+    prefix = "" if args.standalone else Profile(ROOT, "paired").prefix
     if args.provider == "staff-alerts":
         if args.standalone:
             parser.error("Staff alerts use the Prisma presentation.")
-        path = ROOT / ".env.dg-cloud"
+        prefix = Profile(ROOT, "cloud").prefix
     if path.is_symlink() or not path.is_file():
         raise SystemExit("Set up the chosen local demo first. See docs/providers.md.")
     if not args.disable and not sys.stdin.isatty():
@@ -105,7 +110,7 @@ def main():
         values[name] = value
     if args.provider == "staff-alerts":
         values["DATAGHOR_ALERT_CHANNEL"] = "local" if args.disable else "resend"
-    update(path, values)
+    update(path, values, prefix)
     if args.provider == "staff-alerts":
         print("Local inbox selected." if args.disable else "Resend settings saved privately. No test email sent.")
         print("Apply the new alert settings with python3 scripts/import_padma.py --prisma --no-build")

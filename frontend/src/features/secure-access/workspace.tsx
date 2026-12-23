@@ -61,7 +61,7 @@ function Keys() {
         <button className="data-button secondary" onClick={result.reload}>Refresh status</button>
         <Link href="/partner-corrections" className="data-link secondary">Sandbox billing</Link>
       </div>
-      {key && <div className="alert"><p>Copy the new key now. The workspace will only show its last eight characters later.</p><code className="code-value">{key}</code></div>}
+      {key && <div className="alert"><p>Copy now. Only the last eight characters will remain visible.</p><code className="code-value">{key}</code></div>}
       {result.data.keys.map((row) => <div className="feature-row" key={row.id}>
         <div className="row-actions"><code>…{row.hint}</code><span className="status-label">{row.revoked ? "Revoked" : row.paused_case_id ? "Paused" : "Active"}</span>
           {row.paused_case_id && <Link className="data-link secondary" href={"/?case="+row.paused_case_id+"#protection"}>Review pause</Link>}<span>{row.export_scope ? (row.export_scope.mode === "courier" ? "Courier · " : row.export_scope.mode === "sms" ? "SMS · " : "Staff exports · ") + row.export_scope.source + " · limit " + row.export_scope.limit : row.vault_purposes == null ? "Legacy recovery scope" : row.vault_purposes.join(", ") || "No vault recovery"}</span>
@@ -86,12 +86,12 @@ function Vault() {
         { method: "POST", body: JSON.stringify(body) });
       setToken(result.token);
       form.reset();
-    }, "Value protected and Dhaka sync queued.");
+    }, "Encrypted. Backup queued.");
   }
   return <Panel title="Sensitive data vault">
     <Feedback error={result.error} loading={result.loading} />
     <Feedback {...action} />
-    {result.data?.length === 0 && <Empty>Create a linked record in Storage & retention to tokenize one of its fields.</Empty>}
+    {result.data?.length === 0 && <Empty>Link a record in Storage & retention first.</Empty>}
     {result.data && result.data.length > 0 && <form className="data-form cols" onSubmit={submit}>
       <Field label="Linked record"><select name="record" required>{result.data.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select></Field>
       <Field label="Field key"><input name="field" placeholder="national_id" pattern="[a-z][a-z0-9_]{0,39}" required /></Field>
@@ -117,7 +117,7 @@ function PermissionCheck() {
       const body = Object.fromEntries(new FormData(event.currentTarget));
       void action.run(async () => {
         const checked = await request<{ allowed: boolean }>(base + "/permission-preview", { method: "POST", body: JSON.stringify(body) });
-        setAnswer(checked.allowed ? "Allowed · Current customer permission permits this action." : "Blocked · The customer has not granted this permission.");
+        setAnswer(checked.allowed ? "Allowed" : "Blocked — no permission");
       });
     }}>
       <Field label="Customer"><select name="subject_id">{result.data.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}</select></Field>
@@ -169,7 +169,7 @@ export default function SecureWorkspace() {
       {(role === "company_developer" || role === "compliance_officer") && <details className="feature-panel">
         <summary>Integration tools</summary><Vault /><PermissionCheck />
       </details>}
-      {role === "partner_vendor" && <Empty>Open Partners & corrections to view the partner inbox.</Empty>}
+      {role === "partner_vendor" && <Empty>See Partners & corrections.</Empty>}
     </div>
   </>;
 }

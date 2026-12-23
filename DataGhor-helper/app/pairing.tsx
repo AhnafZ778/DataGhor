@@ -78,8 +78,10 @@ export function PairPanel({pairing:p, dashboard, id, name, refresh}: {
         {id && <Link className="button secondary" href={"/demo?customer="+id+"&step=staff&simple=1"}>Staff export demo <ArrowRight size={16} aria-hidden/></Link>}
         {synced && <Link className="button primary" href={"/demo?customer="+p.id}>Follow this customer <ArrowRight size={16} aria-hidden/></Link>}
         </>}
-        <button type="button" className="button secondary" disabled={!!progress}
-          onClick={()=>run("disconnect")}><Unplug size={16} aria-hidden/>Disconnect DataGhor</button>
+        {process.env.NEXT_PUBLIC_CLASSROOM === "1" ?
+          <a className="button secondary" href={dashboard}>Revoke connection in DataGhor ↗</a> :
+          <button type="button" className="button secondary" disabled={!!progress}
+            onClick={()=>run("disconnect")}><Unplug size={16} aria-hidden/>Disconnect DataGhor</button>}
       </div>}
       {progress && <p className={styles.busy} role="status"><LoaderCircle size={18} aria-hidden/>{progress}</p>}
       {error && <p role="alert" className={styles.error}>{error}</p>}

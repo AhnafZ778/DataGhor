@@ -78,7 +78,7 @@ export function Connection({showOverview}:{showOverview:(data:Overview)=>void}) 
   const ref=snapshot?.reference;
   const revoked=snapshot?.state==="disabled";
   const ready=snapshot && !delayed && !busy;
-  const shop="http://localhost:"+shopPort(typeof window==="undefined"?"":window.location.port);
+  const shop=process.env.NEXT_PUBLIC_HELPER_ORIGIN || "http://localhost:"+shopPort(typeof window==="undefined"?"":window.location.port);
   return <section className={styles.wrap} aria-label="Padma Market integration">
     <div className={styles.top}>
       <div><p className={styles.context}>Company admin · Live connection</p>
@@ -96,7 +96,7 @@ export function Connection({showOverview}:{showOverview:(data:Overview)=>void}) 
       <div><Database aria-hidden/><strong>Local backup</strong>
         <span>{record ? (connected ? "" : "Previous · ")+ref+" · v"+record.version+" · "+record.status : snapshot?.inventory?.run ? ref ? ref+" · waiting" : "Watching for new customers" : connected ? "Awaiting selection" : "No selection"}</span></div>
     </div>
-    {delayed && <p role="alert">Connection check unavailable. These are the last known results. Retrying…</p>}
+    {delayed && <p role="alert">Connection lost. Retrying…</p>}
     {error && <p role="alert">{error}</p>}
     {snapshot && (connected || revoked ? <>
       {frozen ? <p role="alert">Four blocked bulk exports paused this connection. Use Reactivate key in the administrator email to resume.{" "}
@@ -105,25 +105,25 @@ export function Connection({showOverview}:{showOverview:(data:Overview)=>void}) 
         <StoreSync key={snapshot.generation+":"+(snapshot.inventory.run ?? "new")} inventory={snapshot.inventory}
           generation={snapshot.generation} reference={ref ?? null} enabled={!!ready}
           started={started} reload={run=>{if(run)setStarted(run);setRefresh(n=>n+1);}}/> :
-        <p role="alert">{connected ? "Reconnect to count the store with the new sync controls." : "Finish revoking access before reconnecting."}</p>}
-      {record && <p>{ref} · {record.fields.map(f=>f === "national_id" ? "national ID" : f.replaceAll("_"," ")).join(", ")}. {synced ? "Version "+record.version+" confirmed in the local demo database." : "Check the backup status in Storage & retention."}</p>}
+        <p role="alert">{connected ? "Reconnect to refresh the count." : "Finish revoking access first."}</p>}
+      {record && <p>{ref} · {record.fields.map(f=>f === "national_id" ? "national ID" : f.replaceAll("_"," ")).join(", ")}. {synced ? "Version "+record.version+" confirmed in the local demo database." : "Check Storage & retention."}</p>}
       <div className="row-actions">
         <Link className="data-link secondary" href="/catalog-consent">Review {snapshot.findings ?? ""} scanned fields</Link>
         <a href={shop} target="_blank" rel="noreferrer" className="data-link secondary">Open Padma Market ↗</a>
         {!confirm && <button className="data-button danger" disabled={!ready} onClick={()=>setConfirm(true)}>Revoke connection</button>}
       </div>
-      {confirm && <div className={styles.confirm}><p>Stop new company, staff, courier and SMS requests? Existing backups and history will remain.</p>
+      {confirm && <div className={styles.confirm}><p>Stop company, staff, courier and SMS requests? Backups and history will stay.</p>
         <div className="row-actions"><button disabled={!ready} className="data-button danger" onClick={()=>act(true)}>Revoke all four keys</button>
         <button className="data-button secondary" onClick={()=>setConfirm(false)}>Cancel</button></div></div>}
     </> : <>
-      {snapshot.state==="expired" && <p role="alert">The key expired. Generate a new one.</p>}
-      <p>{waiting ? "Paste this key into Padma Market on the Customers page. It expires after 10 minutes and works once." :
-        "Connect with a one-time key to discover active customers and columns. Choose what to import before any backup is created."}</p>
+      {snapshot.state==="expired" && <p role="alert">Key expired. Generate another.</p>}
+      <p>{waiting ? "Paste this single-use key in Padma Market → Customers within 10 minutes." :
+        "Connect the store, then choose what to back up."}</p>
       {waiting && invitation && <div className={styles.copy}>
         <input ref={input} type={visible?"text":"password"} aria-label="One-time connection key" autoComplete="off" readOnly value={invitation.key} onFocus={e=>e.target.select()}/>
         <button className="data-button" disabled={!ready} onClick={async()=>{
           try {await navigator.clipboard.writeText(invitation.key);setCopied(true);setError("");}
-          catch {setVisible(true); input.current?.focus();input.current?.select();setError("Copy unavailable. Select the key and copy it manually.");}
+          catch {setVisible(true); input.current?.focus();input.current?.select();setError("Select and copy the key manually.");}
         }}>{copied?<Check size={17}/>:<Copy size={17}/>}{copied?"Copied":"Copy key"}</button>
         <button className="data-button secondary" onClick={()=>setVisible(!visible)}>{visible?"Hide":"Show"} key</button>
       </div>}
@@ -133,7 +133,7 @@ export function Connection({showOverview}:{showOverview:(data:Overview)=>void}) 
         {waiting && <button className="data-button secondary" disabled={!ready} onClick={()=>act(true)}>Cancel key</button>}
         <a href={shop} target="_blank" rel="noreferrer" className="data-link secondary">Open Padma Market ↗</a>
       </div>
-      {waiting && !invitation && <p>Only the tab that issued this key can copy it. Replacing the key cancels the previous one.</p>}
+      {waiting && !invitation && <p>Copy here. A new key cancels the old one.</p>}
     </>)}
   </section>;
 }

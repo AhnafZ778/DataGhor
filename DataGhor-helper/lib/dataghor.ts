@@ -183,12 +183,13 @@ export async function linkCustomer(id: number) {
     }
     await assertDemo();
     const email = "helper-" + digest("customer-alias", "scope").slice(0, 12).toLowerCase() + "-" + id + "@example.test";
+    const username = email.split("@")[0];
     const password = digest("customer-password", String(id));
     if (!customer.subject_id) {
       try {
         await upstream("/session/register", {
           method: "POST", data: {
-            kind: "customer", name: customer.name, email, password,
+            kind: "customer", name: customer.name, username, email, password,
             phone: "+8801700" + String(id).padStart(6, "0"), nid: String(9000000000 + id),
           },
         });
@@ -197,7 +198,7 @@ export async function linkCustomer(id: number) {
       }
     }
     const challenge = await read<{ challenge: string; delivery: string; demo_code?: string }>("/session/login", {
-      method: "POST", data: { email, password },
+      method: "POST", data: { username, password },
     });
     if (challenge.delivery !== "demo" || !challenge.demo_code) throw new IntegrationError(502, "A local demo verification code was expected.");
     const verification = await upstream("/session/verify", {

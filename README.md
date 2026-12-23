@@ -1,5 +1,9 @@
 # DataGhor
 
+[Run both websites with the laptop off using Railway and Vercel](docs/railway.md)
+
+[Deploy both websites on Vercel](docs/vercel-classroom.md) · [Dashboard only](docs/vercel.md)
+
 [Ahnaf · Show the staff key pause, email and reactivation](docs/staff-alerts.md)
 
 [Import selected Padma customer fields from Prisma Postgres](docs/prisma-source.md) covers the private setup, the two-site demo and how to verify the local copy.
@@ -34,6 +38,14 @@ Open this repository in VS Code. The videos show **DataGhor-helper** beside **Da
 
 Check the running demo with `python3 DataGhor-helper/scripts/start-demo.py --check`. Use **Protect record**, grant delivery consent and send to the courier. Withdraw consent and send a fresh request to compare the two decisions. The [walkthrough guide](docs/industry-walkthrough.md) covers the remaining features.
 
+## Where to put API keys
+
+Open **DataGhor/.env** beside **compose.yaml**. Run `python3 scripts/setup-demo.py` once to generate local secrets or merge older demo files. Keep this file private. Only `.env.example` belongs in Git.
+
+For the standalone demo, paste your own key after the matching equals sign near the top, for example `OPENROUTER_API_KEY=`. Docker does not download provider keys. Re-run the start command after editing.
+
+Other launchers add labeled sections to the same file. For example, the Prisma demo reads `DG_CLOUD__OPENROUTER_API_KEY` and the paired API reads `DG_PAIRED__OPENROUTER_API_KEY`. Each mode keeps its own database credentials and provider settings. Leave generated secrets intact. See [provider setup](docs/providers.md).
+
 ## Run the standalone demo
 
 ```sh
@@ -42,7 +54,7 @@ docker compose up --build --wait
 ./scripts/check-demo.sh
 ```
 
-Open [DataGhor](http://localhost:3000). The demo selector offers **Company admin** and **Compliance reviewer**. Use **Sign in or register** for customer registration and password-plus-OTP. Local integration tests exercise the customer, partner, and platform admin fixtures in separate sessions. The two PostgreSQL services have separate volumes. The Dhaka volume represents a local stand-in for the intended storage location.
+Open [DataGhor](http://localhost:3000). Use **Sign in or register** to choose a unique username for each customer or company account. Usernames are case-insensitive. Several accounts can share one verification email. Sign in with your username and password, then enter the six-digit code. When both demo staff passwords are configured, the staff usernames are `admin` and `reviewer`. Local integration tests exercise the customer, partner, and platform admin fixtures in separate sessions. The two PostgreSQL services have separate volumes. The Dhaka volume represents a local stand-in for the intended storage location.
 
 The overview shows the signed-in role's real sync counts, requests requiring attention, and recent company disclosure decisions. Company admins can open **API keys** directly from this page. See the [storefront setup](DataGhor-helper/README.md) for local demo settings.
 

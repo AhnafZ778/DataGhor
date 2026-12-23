@@ -18,7 +18,7 @@ function Results({ query, page, choose, move }: {
   if (error) return <p role="alert">{error} <button className={styles.button} onClick={reload}>Retry</button></p>;
   if (!data) return <p role="status">Finding accounts…</p>;
   return <>
-    {!data.length && <p role="status">No matching accounts. Try a different name or customer ID.</p>}
+    {!data.length && <p role="status">No matches. Try a name or ID.</p>}
     <div className={styles.accounts}>
       {data.slice(0,6).map(a=><button key={a.id} type="button" onClick={()=>choose(a)}>
         <UserRound size={17} aria-hidden/>
@@ -48,7 +48,7 @@ function Directory({ choose }: { choose:(account:Account)=>void }) {
       <input type="search" autoFocus placeholder="Name or customer ID, e.g. PM-1204" maxLength={120}
         value={query} onChange={e=>{setQuery(e.target.value);setPage(1);}}/>
     </label>
-    <p className={styles.muted}>Only linked Padma Market customers and the sample account appear here.</p>
+    <p className={styles.muted}>Linked customers and sample account only.</p>
     {term===query.trim() && <Results key={page+":"+term} query={term} page={page} choose={choose} move={setPage}/>}
   </div>;
 }
@@ -88,7 +88,7 @@ export function ErasurePicker({open, account, select, reviewer, busy, current, r
   return <div className={styles.picker}>
     {!account ? <>
       <div className={styles.heading}>
-        <p className={styles.hint}>Choose one account to request erasure or check an existing request.</p>
+        <p className={styles.hint}>Select an account to view or request erasure.</p>
         <button id="choose-erasure-account" type="button" className={styles.button+" "+styles.primary} disabled={locked}
           aria-expanded={open} onClick={()=>select(null,!open)}><Search size={15} aria-hidden/>{open?"Close search":"Choose account"}</button>
       </div>
@@ -98,7 +98,7 @@ export function ErasurePicker({open, account, select, reviewer, busy, current, r
         <h3 ref={target} tabIndex={-1}>{account.reference}{(!status || status==="pending_review") && account.reference.startsWith("PM-") && account.name && " · "+account.name}</h3>
         {status && <Badge status={status}/>}
       </div>
-      {!status && <p>Submit this account for review? Approval can permanently erase its records and linked copies.</p>}
+      {!status && <p>Submit for review? Approval can permanently delete records and linked copies.</p>}
       {submitted && status==="pending_review" && <p ref={result} tabIndex={-1} role="status"><Check size={16} aria-hidden/> Request recorded for {account.reference}.
         {reviewer ? " Review the request below." : " A compliance reviewer must decide."}</p>}
       {error && <p ref={result} tabIndex={-1} role="alert">{error}</p>}
@@ -108,7 +108,7 @@ export function ErasurePicker({open, account, select, reviewer, busy, current, r
         {status==="pending_review" && !reviewer && account.reference.startsWith("PM-") &&
           <a href={"/review?queue=erasure&subject="+account.id} className="data-link">Open reviewer session</a>}
         {status==="pending_review" && !reviewer && !account.reference.startsWith("PM-") &&
-          <p>Choose Compliance reviewer in the role menu to decide this request.</p>}
+          <p>A compliance reviewer must decide.</p>}
         <button className={styles.button} disabled={locked} onClick={()=>change(null,true)}>Change account</button>
         <button className={styles.button} disabled={locked} onClick={()=>change(null)}>{status?"Clear selection":"Cancel"}</button>
       </div>

@@ -15,6 +15,7 @@ from secrets import token_hex
 from urllib.parse import quote, unquote, urlsplit
 
 import present
+from env_profiles import Profile, migrate, run_compose
 
 try:
     import certifi
@@ -197,8 +198,10 @@ def run():
     project, n = ("dg-cloud", 2) if hosted else ("dg-import", 1)
     if args.fresh:
         project, n = "dg-fresh", 3
-    cfg = ROOT / (".env." + project)
-    pending = cfg.with_suffix(cfg.suffix + ".pending")
+    migrate(ROOT)
+    mode = project.removeprefix("dg-")
+    cfg = Profile(ROOT, mode)
+    pending = Profile(ROOT, mode + "_pending")
     clean = {
         k: v
         for k, v in os.environ.items()
@@ -224,7 +227,7 @@ def run():
             files += ["-f", "../scripts/import-local.yaml"]
         if not shop:
             files += ["-f", "scripts/import-alerts.yaml"]
-        return subprocess.run(
+        return run_compose(
             [
                 "docker",
                 "compose",
@@ -232,7 +235,7 @@ def run():
                 "-p",
                 project + ("-shop" if shop else ""),
                 "--env-file",
-                str(cfg if cfg.exists() else pending),
+                cfg if cfg.exists() else pending,
                 *cmd,
             ],
             cwd=present.HELPER if shop else ROOT,
@@ -342,7 +345,7 @@ def run():
         # The app needs its own login only. The read-only DSN goes to the DataGhor API.
         env.pop("HELPER_SCANNER_PASSWORD")
         present.demo["write_env"](cfg, env)
-        pending.unlink(missing_ok=True)
+        pending.save({})
         print(
             "Migrated and verified all active profiles and orders. Original database unchanged."
             if migrated

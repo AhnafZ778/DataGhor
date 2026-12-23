@@ -13,8 +13,8 @@ class StaffAlertSetup(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / ".env.dg-cloud"
-        self.initial = "DATAGHOR_DEMO_MODE=true\nOTHER=preserved\n"
+        self.path = Path(folder.name) / ".env"
+        self.initial = "DG_CLOUD__DATAGHOR_DEMO_MODE=true\nOTHER=preserved\n"
         self.path.write_text(self.initial)
         script = Path(__file__).with_name("configure-providers.py")
         self.main = runpy.run_path(str(script))["main"]
@@ -30,9 +30,9 @@ class StaffAlertSetup(unittest.TestCase):
             self.main()
         self.assertEqual((plain.call_count, hidden.call_count), (2, 3))
         cfg = self.path.read_text()
-        self.assertIn("DATAGHOR_ALERT_CHANNEL=resend\n", cfg)
-        self.assertIn("DATAGHOR_ALERT_FROM=onboarding@resend.dev\n", cfg)
-        self.assertIn("DATAGHOR_ALERT_RESEND_KEY=re_synthetic-only\n", cfg)
+        self.assertIn("DG_CLOUD__DATAGHOR_ALERT_CHANNEL=resend\n", cfg)
+        self.assertIn("DG_CLOUD__DATAGHOR_ALERT_FROM=onboarding@resend.dev\n", cfg)
+        self.assertIn("DG_CLOUD__DATAGHOR_ALERT_RESEND_KEY=re_synthetic-only\n", cfg)
         self.assertTrue(cfg.startswith(self.initial))
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertNotIn("re_synthetic", self.output.getvalue())
@@ -51,8 +51,8 @@ class StaffAlertSetup(unittest.TestCase):
             "alerts@example.org", "invalid", "admin@example.org"
         ]), patch("getpass.getpass", return_value="re_synthetic-only"):
             self.main()
-        self.assertIn("DATAGHOR_ALERT_FROM=alerts@example.org\n", self.path.read_text())
-        self.assertIn("DATAGHOR_ALERT_TO=admin@example.org\n", self.path.read_text())
+        self.assertIn("DG_CLOUD__DATAGHOR_ALERT_FROM=alerts@example.org\n", self.path.read_text())
+        self.assertIn("DG_CLOUD__DATAGHOR_ALERT_TO=admin@example.org\n", self.path.read_text())
 
 
 if __name__ == "__main__":

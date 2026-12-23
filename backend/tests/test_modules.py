@@ -13,7 +13,7 @@ from app.core.auth import session_cookie_name
 from app.core.config import settings
 from app.core.db import sessions
 from app.core.demo import COMPANY_ID, DEMO_PARTNER_ID, OTHER_SUBJECT_ID, SUBJECT_ID
-from app.features.catalog_consent.models import Account
+from app.features.catalog_consent.models import Account, CompanyApplication
 from app.features.partner_corrections import billing
 from app.features.partner_corrections.models import Checkout
 from app.features.secure_access.models import VaultToken
@@ -47,11 +47,11 @@ def evidence():
 def test_registration_requires_single_use_otp(project_demo):
     client, _ = project_demo
     body = {
-        "kind": "customer", "name": "Demo New Customer", "phone": "+8801700000042",
+        "kind": "customer", "name": "Demo New Customer", "username": str(uuid4()), "phone": "+8801700000042",
         "email": f"{uuid4()}@example.test", "password": "local-demo-password", "nid": "1000000042",
     }
     action(client.post(API + "/session/register", json=body), 201)
-    auth = {"email": body["email"], "password": body["password"]}
+    auth = {"username": body["username"], "password": body["password"]}
     challenge = action(client.post(API + "/session/login", json=auth))
     verification = {"challenge": challenge["challenge"], "code": challenge["demo_code"]}
     session = action(client.post(API + "/session/verify", json=verification))
@@ -69,9 +69,9 @@ def test_registered_customer_session_stays_separate_from_erased_demo_customer(pr
     assume(client, "customer")
     assert action(client.get(STORAGE + "/erasures"))[0]["status"] == "verified"
 
-    credentials = {"email": f"{uuid4()}@example.test", "password": "local-demo-password"}
+    credentials = {"username": str(uuid4()), "password": "local-demo-password"}
     action(client.post(API + "/session/register", json={
-        **credentials, "kind": "customer", "name": "Separate Customer",
+        **credentials, "email": "demo@example.test", "kind": "customer", "name": "Separate Customer",
         "phone": "+8801700000043", "nid": "1000000043",
     }), 201)
     challenge = action(client.post(API + "/session/login", json=credentials))
@@ -855,3 +855,31 @@ def test_gateway_rechecks_pending_withdrawal_and_suspension(project_demo):
             assert result.result(timeout=5)["reason"] == expected
     assume(client, "compliance_officer")
     assert action(client.get(PARTNERS + "/disclosures")) == []
+
+
+def test_shared_inbox_has_distinct_logins(project_demo):
+    client, _ = project_demo
+    inbox = "shared@example.test"
+    base = {"email": inbox, "phone": "+8801700000042", "name": "Demo User"}
+    customer = {"username": str(uuid4()), "password": "customer-password"}
+    company = {"username": str(uuid4()), "password": "company-password"}
+    signup = API + "/session/register"
+    login = API + "/session/login"
+    profile = {**base, **customer, "kind": "customer", "nid": "1234567890"}
+    action(client.post(signup, json=profile), 201)
+    action(client.post(signup, json={
+        **base, **company, "kind": "company", "trade_license": "ABC123", "registration_number": "123",
+    }), 201)
+    duplicate = {**profile, "email": "other@example.test", "username": customer["username"].upper()}
+    assert client.post(signup, json=duplicate).status_code == 409
+    assert client.post(login, json={"email": inbox, "password": customer["password"]}).status_code == 422
+    assert client.post(login, json={**company, "password": customer["password"]}).status_code == 401
+    for auth, role in [(customer, "customer"), (company, "company_developer")]:
+        challenge = action(client.post(login, json={**auth, "username": auth["username"].upper()}))
+        actor = action(client.post(API + "/session/verify", json={
+            "challenge": challenge["challenge"], "code": challenge["demo_code"],
+        }))
+        assert actor["role"] == role
+        if role == "company_developer":
+            with sessions("main")() as db:
+                assert db.get(CompanyApplication, UUID(actor["company_id"])).officer_email == inbox

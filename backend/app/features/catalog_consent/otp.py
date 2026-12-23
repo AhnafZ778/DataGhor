@@ -23,6 +23,9 @@ def send_code(config: Settings, email: str, code: str) -> None:
                 json={"from": config.resend_from, "to": [email], "subject": subject, "text": text},
                 timeout=8, follow_redirects=False,
             )
+            if response.status_code == 403:
+                raise HTTPException(503, "Resend refused this address. Its test sender only emails the "
+                                    "Resend account owner. Verify a domain to send to others.")
             response.raise_for_status()
             UUID(str(response.json()["id"]))
         except (httpx.HTTPError, ValueError, KeyError, TypeError):

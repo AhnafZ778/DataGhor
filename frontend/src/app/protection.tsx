@@ -60,10 +60,10 @@ function BulkBlock({row}: {row: Review}) {
   }
   const message = alert && {
     pending: alert.attempts ? "Email delayed. DataGhor will retry." : "Administrator email queued…",
-    local: "Administrator email received in the local demo inbox.",
-    accepted: "Resend accepted the email. Check the administrator’s inbox for delivery.",
-    failed: alert.failure || "Email failed. Check the administrator email settings and retry.",
-    disabled: "Administrator email is off for this connection.",
+    local: "Email received in the demo inbox.",
+    accepted: "Resend accepted the email. Check the admin inbox.",
+    failed: alert.failure || "Email failed. Check settings and retry.",
+    disabled: "Admin email is off.",
   }[alert.status];
   return <div className={styles.block} role="status">
     <div><KeyRound size={19} aria-hidden/><strong>Bulk export blocked · {decision.bulk_attempt} of {decision.bulk_limit}</strong>
@@ -116,14 +116,14 @@ function Restore({row, reviewer, reload}: {row: Review; reviewer: boolean; reloa
       <strong>Staff key active</strong>
       <span>Blocked attempts · {key.blocks} of {key.limit}</span>
     </div>;
-    return <p role="status">{key?.state === "paused" ? "A newer case paused this key. Open the latest administrator email." :
+    return <p role="status">{key?.state === "paused" ? "Use the latest email to restore this key." :
       key?.state === "revoked" ? "This staff key has been revoked." : "This case no longer controls the key."}</p>;
   }
-  if (reviewer) return <p>Only the company admin can use the link in the warning email.</p>;
-  if (ready && !issue) return <p role="status">Verifying the email link and reactivating your key…</p>;
+  if (reviewer) return <p>Only the company admin can use this link.</p>;
+  if (ready && !issue) return <p role="status">Reactivating your key…</p>;
   return <div className={styles.restore}>
-    <p>{row.alert?.expired ? "This email link expired. Request a new one." :
-      "Click Reactivate key in the latest administrator email on this computer. The button works once for 30 minutes."}</p>
+    <p>{row.alert?.expired ? "Link expired. Request another." :
+      "On this device, select Reactivate key in the latest email. The link works once for 30 minutes."}</p>
     {row.alert?.retry && <button className="data-button secondary" disabled={resend.busy}
       onClick={()=>void resend.run(()=>request(base+"/reviews/"+row.id+"/resend",{method:"POST"}),"New email requested.")}>
       {resend.busy ? "Requesting…" : "Resend email"}</button>}
@@ -136,8 +136,8 @@ const outcomes: Record<Check, string> = { passed: "Passed", blocked: "Blocked", 
 // Two separate decisions. A partner refusal stops the request before consent is checked.
 function Checks({ checks, reason }: { checks: { partner: Check; consent: Check }; reason: string }) {
   const parts = [
-    { key: "partner", title: "Partner sharing check", covers: "API key, source, recipient, fields and record limit" },
-    { key: "consent", title: "Customer consent check", covers: "Every customer’s permission for this purpose" },
+    { key: "partner", title: "Partner sharing check", covers: "Key, source, recipient, fields and limit" },
+    { key: "consent", title: "Customer consent check", covers: "Consent for this purpose" },
   ] as const;
   return <div className={styles.checks}>
     {parts.map(part => <section key={part.key} data-state={checks[part.key]} aria-label={part.title}>
@@ -187,11 +187,11 @@ function Case({ row, reviewer, reload, destination, selected, keyActive }: {
       })}>Download redacted timeline</button>
       {active && row.key_id && keyActive &&
         <button className="data-button danger" disabled={action.busy} onClick={() => {
-          if (confirm("Revoke this service key? Future requests with it will be denied.")) respond("revoke");
+          if (confirm("Revoke this key and block future requests?")) respond("revoke");
         }}>Revoke service key</button>}
       {active && row.partner_id &&
         <button className="data-button danger" disabled={action.busy} onClick={() => {
-          if (confirm("Pause sharing with this partner for the entire company?")) respond("pause");
+          if (confirm("Pause this partner for all company users?")) respond("pause");
         }}>Pause partner</button>}
       {active && row.status === "open" && <button className="data-button secondary" disabled={action.busy}
         onClick={() => respond("close")}>Close without filing a notice</button>}
@@ -203,7 +203,7 @@ function Case({ row, reviewer, reload, destination, selected, keyActive }: {
           {assessment.designation && " · " + assessment.designation + " designation"}</p>
         {Object.entries(assessment.caps_bdt).map(([section, amount]) =>
           <p key={section}><strong>§{section} · BDT {amount / 100000} lakh maximum</strong> · {section === "32" ? "Rights violation" : "Safeguards failure"}</p>)}
-        {assessment.review_needed && <p>Review needed. Confirm the category and, for rights cases, the fiduciary designation.</p>}
+        {assessment.review_needed && <p>Check the category and fiduciary status.</p>}
         {assessment.repeat_review && <p>Review possible repeat rights violation separately under §32(3). Other classified cases at review time · {assessment.prior_rights_cases}.</p>}
       </div>}
       {active && <form className="data-form" onSubmit={event => {
@@ -215,7 +215,7 @@ function Case({ row, reviewer, reload, destination, selected, keyActive }: {
           <option value="unknown">Needs review</option><option value="rights">Rights violation</option>
           <option value="safeguards">Safeguards failure</option><option value="both">Both categories</option>
         </select></Field>
-        <Field label="Fiduciary designation for rights cases"><select name="designation" defaultValue={assessment?.designation ?? "unknown"}>
+        <Field label="Fiduciary status"><select name="designation" defaultValue={assessment?.designation ?? "unknown"}>
           <option value="unknown">Unknown</option><option value="ordinary">Ordinary fiduciary or processor</option>
           <option value="significant">Designated significant fiduciary</option>
         </select></Field>
@@ -316,7 +316,7 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
     </div>
     {data && <details>
       <summary>Coverage · Sources ({data.sources.length}) · Partners ({data.partners.length})</summary>
-      <p>Enforcement covers requests routed through DataGhor. Direct access to the source is outside this view.</p>
+      <p>Only requests through DataGhor appear here.</p>
       {data.routes.map(r => <p key={r.source + r.partner_id}><strong>{r.source} → {data.partners.find(p => p.id === r.partner_id)?.name ?? "Unknown partner"}</strong> · {r.modes.map(m => m === "sms" ? "SMS" : m).join(", ")}</p>)}
       {data.sources.map(s => <p key={s.source}>{s.source} · {s.protected} of {s.linked} customer links have a protected record · {s.scoped ? "Scoped route" : "No scoped route"}</p>)}
       {data.partners.map(p => <p key={p.id}>{p.name} · {p.state} · {p.scoped ? "Scoped route" : "No scoped route"}</p>)}

@@ -2,19 +2,21 @@
 
 import argparse
 import json
-import os
-import subprocess
+import sys
 from http.cookiejar import CookieJar
-from time import sleep
 from pathlib import Path
 from secrets import token_hex
+from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 DATAGHOR = ROOT.parent
-MIDDLEWARE_ENV = ROOT / ".middleware.env"
-HELPER_ENV = ROOT / ".env"
+sys.path.insert(0, str(DATAGHOR / "scripts"))
+from env_profiles import Profile, migrate, run_compose
+
+MIDDLEWARE_ENV = Profile(DATAGHOR, "paired")
+HELPER_ENV = Profile(DATAGHOR, "shop")
 PROJECT = "dataghor-helper-middleware"
 SESSION_NAMESPACE = "dataghor_padma"
 ORIGIN = "http://127.0.0.1:18080/api/v1"
@@ -44,19 +46,12 @@ with sessions("main").begin() as db:
 """
 
 
-def read_env(path):
-    if not path.exists():
-        return {}
-    return dict(line.split("=", 1) for line in path.read_text().splitlines() if line and not line.startswith("#"))
+def read_env(profile):
+    return profile.read()
 
 
-def write_env(path, values):
-    temporary = path.with_name(path.name + ".tmp")
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as out:
-        for key, value in values.items():
-            out.write(f"{key}={value}\n")
-    temporary.replace(path)
+def write_env(profile, values):
+    profile.save(values)
 
 
 def call(opener, path, method="GET", body=None, key=None):
@@ -108,9 +103,10 @@ def start():
         return
     if not all((DATAGHOR / name).is_file() for name in ("compose.yaml", "backend/Dockerfile", "frontend/Dockerfile")):
         raise SystemExit("Open the full DataGhor repository. The helper needs the backend and frontend in the parent folder.")
+    migrate(DATAGHOR)
     current = read_env(HELPER_ENV)
     if current and current.get("DATAGHOR_NETWORK") != f"{PROJECT}_default":
-        raise SystemExit("This helper is already configured for another DataGhor instance. Use docker compose up instead.")
+        raise SystemExit("This helper is already configured for another DataGhor instance. From the DataGhor root use python3 scripts/env_profiles.py shop up.")
     if not MIDDLEWARE_ENV.exists():
         write_env(MIDDLEWARE_ENV, {
             "DATAGHOR_DEMO_MODE": "true",
@@ -127,9 +123,9 @@ def start():
     if settings.get("DATAGHOR_SESSION_NAMESPACE") != SESSION_NAMESPACE:
         settings["DATAGHOR_SESSION_NAMESPACE"] = SESSION_NAMESPACE
         write_env(MIDDLEWARE_ENV, settings)
-    compose = ["docker", "compose", "-p", PROJECT, "--env-file", str(MIDDLEWARE_ENV)]
-    subprocess.run(compose + ["up", build_option, "--wait"], cwd=DATAGHOR, check=True)
-    subprocess.run(compose + ["exec", "-T", "api", "python", "-"], input=FIXTURE, text=True, cwd=DATAGHOR, check=True)
+    compose = ["docker", "compose", "-p", PROJECT, "--env-file", MIDDLEWARE_ENV]
+    run_compose(compose + ["up", build_option, "--wait"], cwd=DATAGHOR, check=True)
+    run_compose(compose + ["exec", "-T", "api", "python", "-"], input=FIXTURE, text=True, cwd=DATAGHOR, check=True)
 
     company = build_opener(HTTPCookieProcessor(CookieJar()))
     operator = call(company, "/session/demo/company_developer", "POST")
@@ -174,7 +170,7 @@ def start():
         "HELPER_ENTITLEMENT_LABEL": "Local Sandbox entitlement fixture",
     })
     if not args.middleware_only:
-        subprocess.run(["docker", "compose", "up", build_option, "--wait"], cwd=ROOT, check=True)
+        run_compose(["docker", "compose", "--env-file", HELPER_ENV, "up", build_option, "--wait"], cwd=ROOT, check=True)
         settings = read_env(MIDDLEWARE_ENV)
         settings["DATAGHOR_SCAN_CONNECTIONS"] = "'" + json.dumps({
             operator["company_id"]: {
@@ -184,7 +180,7 @@ def start():
             },
         }, separators=(",", ":")) + "'"
         write_env(MIDDLEWARE_ENV, settings)
-        subprocess.run(compose + ["up", "--wait"], cwd=DATAGHOR, check=True)
+        run_compose(compose + ["up", "--wait"], cwd=DATAGHOR, check=True)
         # The first source scan runs in the background after the containers are healthy.
         for attempt in range(8):
             try:

@@ -13,6 +13,12 @@ OTHER_COMPANY_ID = UUID("9dfac501-0ae2-4d52-b388-09402d0f5442")
 OTHER_SUBJECT_ID = UUID("f6363899-78fd-4e3f-a375-e06c609dfe39")
 
 
+STAFF_EMAILS = {
+    Role.COMPANY_DEVELOPER: "admin@gmail.com",
+    Role.COMPLIANCE_OFFICER: "reviewer@gmail.com",
+}
+
+
 def demo_actor(role: Role) -> Actor:
     return Actor(
         actor_id=UUID(int=100 + list(Role).index(role)),

@@ -86,9 +86,6 @@ body { margin: 0; background: var(--canvas); color: var(--text); font: 15px/1.52
 .topbar-path { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .82rem; white-space: nowrap; }
 .topbar-path > :last-child { color: var(--text); font-weight: 650; white-space: normal; }
 .topbar-label { font-weight: 570; }
-.role-control { display: flex; align-items: center; gap: 8px; border: 1px solid var(--control-border); padding: 0 9px; border-radius: 8px; color: var(--text); background: var(--paper); }
-.role-control svg { flex: none; color: var(--accent); }
-.role-control select { background: var(--paper); padding: 9px 1px; font-size: .875rem; color: var(--text); }
 .main-content { max-width: 1440px; min-width: 0; margin-inline: auto; padding: clamp(16px, 3vw, 38px); padding-bottom: 48px; }
 .route-content { min-width: 0; animation: route-enter var(--long) var(--ease) both; }
 @keyframes route-enter { from { opacity: .62; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -163,8 +160,6 @@ p { color: var(--muted); }
 @media (max-width: 540px) {
   .topbar { flex-wrap: wrap; min-height: auto; }
   .topbar-path { font-size: .75rem; }
-  .role-control { gap: 4px; }
-  .role-control select { max-width: 176px; }
   .data-form.cols { grid-template-columns: 1fr; }
   .main-content { padding-inline: 13px; }
 }

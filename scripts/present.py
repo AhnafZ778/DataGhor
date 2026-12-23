@@ -1,14 +1,15 @@
-"""Start two isolated local sites without linking them or reading the regular .env files."""
+"""Start two isolated local sites with their own settings in the root .env."""
 import argparse
 import json
 import os
 import runpy
-import subprocess
 from pathlib import Path
 from secrets import token_hex
 from time import sleep
 from urllib.error import URLError
 from urllib.request import urlopen
+
+from env_profiles import Profile, migrate, run_compose
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "DataGhor-helper"
@@ -45,7 +46,8 @@ def main():
     parser.add_argument("--no-build", action="store_true", help="Reuse images built during rehearsal.")
     parser.add_argument("--stop", action="store_true", help="Stop both sites and keep their data.")
     args = parser.parse_args()
-    config = ROOT / ".env.presentation"
+    migrate(ROOT)
+    config = Profile(ROOT, "presentation")
     configure(config)
     clean = {k: v for k, v in os.environ.items() if not k.startswith(
         ("DATAGHOR_", "HELPER_", "PADMA_", "STRIPE_", "OPENROUTER_", "RESEND_", "COMPOSE_"))}
@@ -55,7 +57,7 @@ def main():
     def compose(shop, *cmd, **kwargs):
         folder, project = (HELPER, "dg-present-shop") if shop else (ROOT, "dg-present")
         files = [] if shop else ["-f", "compose.yaml", "-f", "scripts/import-alerts.yaml"]
-        return subprocess.run(["docker", "compose", *files, "-p", project, "--env-file", str(config), *cmd],
+        return run_compose(["docker", "compose", *files, "-p", project, "--env-file", config, *cmd],
                               cwd=folder, check=True, env=clean, text=True, **kwargs)
 
     if args.stop:

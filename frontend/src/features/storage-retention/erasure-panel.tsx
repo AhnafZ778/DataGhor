@@ -35,7 +35,7 @@ function Exceptions({ item, busy, run }: { item: Erasure; busy: boolean; run: Ru
         }) });
         exceptions.reload();
         form.reset();
-      }, "Record-specific legal exception saved.");
+      }, "Retention exception saved.");
     }}>
       <label>Record to retain<select name="record_id">{records.data.map(record => <option key={record.id} value={record.id}>{record.label}</option>)}</select></label>
       <label>Legal basis<input name="basis" minLength={8} maxLength={240} required /></label>
@@ -71,7 +71,7 @@ function Review({ id, label, busy, run }: { id: string; label: string; busy: boo
     await run(() => request("/storage-retention/erasures/" + id + "/approve", {
       method: "POST",
       body: JSON.stringify({ hold_reference: reference || null, hold_review_on: review || null, defer_for_proceeding: !!reference }),
-    }), reference ? "Erasure approved and held for the proceeding." : "Erasure approved and queued.");
+    }), reference ? "Approved. On hold for proceedings." : "Erasure approved and queued.");
   }
 
   async function refuse(event: FormEvent<HTMLFormElement>) {
@@ -152,7 +152,7 @@ function AccountView({items: all, archive, role, busy, run, scoped, chooser, ope
                 <div>
                   <strong>{item.account_reference ?? "Subject "+item.subject_hint}</strong>
                   {scoped && <p>Request <code className="request-reference">{item.id}</code></p>}
-                  {item.source_pending && <p>Awaiting storefront acknowledgment</p>}
+                  {item.source_pending && <p>Waiting for store confirmation</p>}
                   {item.status === "proceeding_hold" && <p>Hold {item.hold_reference} · Review {item.hold_review_on}</p>}
                   <p>Requested {stamp(item.requested_at)}</p>
                   {item.failure && <p>{item.failure}</p>}
@@ -176,7 +176,7 @@ function AccountView({items: all, archive, role, busy, run, scoped, chooser, ope
       {role === "compliance_officer" && !scoped && (
         <section className={styles.panel} aria-labelledby="archive-title">
           <div className={styles.heading}><h2 id="archive-title"><Archive size={20} aria-hidden /> Retained VAT records</h2></div>
-          <p className={styles.hint}>Restricted archive for applicable records and open proceedings.</p>
+          <p className={styles.hint}>Records on hold.</p>
           {archive.length === 0 && <p className={styles.muted}>No retained records to show.</p>}
           <ul className={styles.rows}>
             {archive.map((item) => (

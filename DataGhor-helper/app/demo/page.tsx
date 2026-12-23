@@ -11,6 +11,6 @@ export default async function Demo({ searchParams }: {
 }) {
   const { customer } = await searchParams;
   const id = typeof customer === "string" && /^[1-9]\d{0,3}$/.test(customer) ? Number(customer) : null;
-  const initial = id !== null && id <= (process.env.DATAGHOR_PAIRING_SECRET ? 9999 : DEMO_CUSTOMER_COUNT) ? id : null;
+  const initial = id !== null && id <= (process.env.NEXT_PUBLIC_CLASSROOM === "1" || process.env.DATAGHOR_PAIRING_SECRET ? 9999 : DEMO_CUSTOMER_COUNT) ? id : null;
   return <WalkthroughPage initial={initial} />;
 }

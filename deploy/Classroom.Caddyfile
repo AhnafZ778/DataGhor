@@ -1,0 +1,22 @@
+{$SITE} {
+    header Cache-Control "private, no-store"
+    @denied not header Authorization "Basic {$CLASSROOM_AUTH}"
+    @foreign {
+        not method GET HEAD
+        not header Origin {$DASHBOARD}
+        not header Origin {$SHOP}
+    }
+    route {
+        respond @denied 401
+        respond @foreign 403
+        respond /api/v1/session/demo/* 404
+        request_header -Authorization
+        handle_path /padma/* {
+            reverse_proxy padma:3001
+        }
+        handle /api/v1/* {
+            reverse_proxy api:8000
+        }
+        respond 404
+    }
+}

@@ -1,6 +1,6 @@
 """Approve or remove the demo courier in the Prisma destination list.
 
-Usage: python3 scripts/prisma_destinations.py approve|remove|status [env file]
+Usage: python3 scripts/prisma_destinations.py approve|remove|status
 """
 import json
 import sys
@@ -8,6 +8,8 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+from env_profiles import Profile, migrate
 
 ROOT = Path(__file__).resolve().parents[1]
 API = "https://api.prisma.io/v1"
@@ -33,14 +35,13 @@ def call(token, method, path, body=None):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in {"approve", "remove", "status"}:
+    if len(sys.argv) != 2 or sys.argv[1] not in {"approve", "remove", "status"}:
         raise SystemExit(__doc__)
-    path = ROOT / (sys.argv[2] if len(sys.argv) > 2 else ".env.dg-cloud")
-    env = dict(line.split("=", 1) for line in path.read_text().splitlines()
-               if "=" in line and not line.startswith("#"))
+    migrate(ROOT)
+    env = Profile(ROOT, "cloud").read()
     token, project = env.get("PRISMA_SERVICE_TOKEN"), env.get("DATAGHOR_PRISMA_PROJECT_ID")
     if not token or not project:
-        raise SystemExit(f"Set PRISMA_SERVICE_TOKEN and DATAGHOR_PRISMA_PROJECT_ID in {path.name}.")
+        raise SystemExit("Set DG_CLOUD__PRISMA_SERVICE_TOKEN and DG_CLOUD__DATAGHOR_PRISMA_PROJECT_ID in DataGhor/.env.")
     groups = f"/projects/{project}/variable-groups"
     entry = f"{groups}/{GROUP}/variables/{KEY}"
     if sys.argv[1] == "approve":

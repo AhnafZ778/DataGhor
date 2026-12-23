@@ -27,7 +27,7 @@ function BillingPanel() {
     {result.data && <>
       <p>Trade license {result.data.approval} · {result.data.entitlement === "local_fixture" ? "Local Sandbox entitlement fixture" :
         result.data.paid ? "Sandbox payment verified" : "Payment pending"}</p>
-      {!result.data.configured && !result.data.paid && <p>Sandbox configuration is unavailable.</p>}
+      {!result.data.configured && !result.data.paid && <p>Sandbox unavailable.</p>}
       {result.data.paid ? <div><Link href="/secure-access" className="data-link">Manage API keys</Link></div> :
         <form className="data-form" onSubmit={(event) => {
           event.preventDefault();
@@ -100,7 +100,7 @@ function Inbox() {
   return <>
     <Panel title="Partner inbox">
       <Feedback error={result.error} loading={result.loading} /><Feedback {...action} />
-      {result.data?.length === 0 && <Empty>No correction or deletion notices assigned.</Empty>}
+      {result.data?.length === 0 && <Empty>No pending notices.</Empty>}
       {result.data?.map((row) => <article className="feature-row" key={row.action_id}>
         <h3>{row.action_type === "correction" ? "Correction notice" : "Deletion notice"}</h3>
         <p>Customer reference <code>{row.customer_reference}</code></p>

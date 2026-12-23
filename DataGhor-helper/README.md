@@ -19,11 +19,11 @@ python3 scripts/start-demo.py
 | http://localhost:13000 | Dashboard for this helper's isolated middleware |
 | http://localhost:18080/docs | FastAPI for this helper's isolated middleware |
 
-The starter creates a separate Compose project and database volumes for the middleware, records a labeled test entitlement for its seeded synthetic company, and obtains scoped keys through the normal DataGhor issuance endpoint. It sends no payment request to Stripe. The primary DataGhor dashboard and API can keep running on ports 3000 and 8000. The helper and fixture service bind to loopback. Keep the generated **.env** and **.middleware.env** files private.
+The starter creates a separate Compose project and database volumes for the middleware, records a labeled test entitlement for its seeded synthetic company, and obtains scoped keys through the normal DataGhor issuance endpoint. It sends no payment request to Stripe. The primary DataGhor dashboard and API can keep running on ports 3000 and 8000. The helper and fixture service bind to loopback. Keep the root **DataGhor/.env** file private.
 
 ## Moving an existing demo
 
-Skip this step on a new computer. If you already ran the paired demo from a separate checkout, its Docker volumes still use the original database passwords and encryption keys. Before starting the new copy for the first time, copy the old helper’s private `.env` and `.middleware.env` files together into this folder on the same computer. Leave any existing configuration intact. Keep both files private and out of Git. The standalone `.env` in the repository root is separate.
+Run `python3 scripts/setup-demo.py` from the DataGhor root before starting an older checkout. It merges existing helper settings into the root `.env` under `DG_PAIRED__` and `DG_SHOP__`. Keep the original credentials with their Docker volumes.
 
 ## Walkthrough
 
@@ -49,4 +49,4 @@ The paired middleware scans a SELECT-only view of the helper source. The starter
 
 Use an approved company with verified Stripe Sandbox entitlement. Configure **DATAGHOR_NETWORK**, **DATAGHOR_API_ORIGIN**, **DATAGHOR_DASHBOARD_ORIGIN**, **DATAGHOR_COMPANY_KEY**, **DATAGHOR_TENANT_ID** and **DATAGHOR_PARTNER_ID** in the helper's private environment. Set random **HELPER_DB_PASSWORD** and **HELPER_SECRET** values, with 64 hexadecimal characters for the helper secret. Start it with `docker compose up --build --wait`. The helper's customer linking uses the selected instance's synthetic enrollment and OTP flow. If the middleware sets **DATAGHOR_SESSION_NAMESPACE**, configure the helper with the same value. Source jobs and backup polling are enabled by default. Set **DATAGHOR_SOURCE** to select the link namespace, which defaults to `padma-market`. Set **HELPER_SCANNER_PASSWORD** in the helper's private environment to set up its read-only scanner login, then configure the DataGhor source DSN for `helper_scanner` and the source view `public.scan_customer_profiles` for the same tenant. The starter sets both automatically.
 
-For lint and TypeScript checks, run `npm ci`, `npm run lint`, and `npm run typecheck`. Use `docker compose stop` to stop just the helper services while retaining the demonstration data.
+For lint and TypeScript checks, run `npm ci`, `npm run lint`, and `npm run typecheck`. From the DataGhor root use `python3 scripts/env_profiles.py shop stop` to stop just the helper services while retaining the demonstration data.

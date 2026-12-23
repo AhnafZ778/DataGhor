@@ -100,14 +100,14 @@ export function StoreSync({inventory:v, generation, reference, enabled, started,
     </div>
     <details className={styles.source}>
       <summary>How was this counted?</summary>
-      <p>The one-time key connects the store. A separate read-only database account can see an approved view with one row per active customer.</p>
-      <p>DataGhor counts the rows and reads their customer numbers for selection. {v.direct ? "Discovery reads column names and types without sampling profile values." : "The field scanner samples up to 24 rows."} Orders and erased customers are outside this view.</p>
+      <p>A read-only view lists active customers.</p>
+      <p>DataGhor counts the rows and reads their customer numbers for selection. {v.direct ? "Discovery reads column names and types only." : "Scans sample up to 24 rows."} Orders and erased customers are outside this view.</p>
       <code>SELECT count(*), array_agg(customer_id ORDER BY customer_id) FROM {v.view}</code>
     </details>
     {error?.action==="refresh" && alert}
     {(!v.run || editing) ? <>
       <fieldset disabled={busy} className={styles.group}>
-        <legend tabIndex={-1} ref={scopeHeading}>Which customers should DataGhor protect?</legend>
+        <legend tabIndex={-1} ref={scopeHeading}>Choose customers</legend>
         <div className={styles.options}>
           {([
             ["selected","Selected customers","Choose by customer ID"],
@@ -129,7 +129,7 @@ export function StoreSync({inventory:v, generation, reference, enabled, started,
           {chosen.length>0 && <div className={styles.chips} aria-label="Selected customers">
             {chosen.map(id=><button type="button" aria-label={"Remove "+label(id)} key={id} onClick={()=>setChosen(toggle(chosen,id))}>{label(id)} ×</button>)}
           </div>}
-          {expired && <p role="alert">A customer is no longer active. Remove that ID or clear the selection.</p>}
+          {expired && <p role="alert">Remove the inactive customer or clear the selection.</p>}
           <div className={styles.numbers}>
             {matches.slice(index*8,index*8+8).map(id=><label key={id}>
               <input type="checkbox" checked={chosen.includes(id)} onChange={()=>setChosen(toggle(chosen,id))}/>{label(id)}
@@ -156,7 +156,7 @@ export function StoreSync({inventory:v, generation, reference, enabled, started,
         </div> : null}
         <p>{!v.direct && "The customer number links the copies. "}DataGhor replaces national IDs with tokens. Include full name and address for courier delivery.</p>
       </fieldset>
-      {editing && <p>This replaces the automatic sync rules. Customers outside the new selection keep their earlier backups. Selected records use the new field list.</p>}
+      {editing && <p>Replace sync rules? Earlier backups stay. New selections use these fields.</p>}
       {error?.action==="start" && alert}
       <div className={styles.actions}>
         <button className="data-button" disabled={busy || !canStart} onClick={()=>change("start")}>
@@ -179,10 +179,10 @@ export function StoreSync({inventory:v, generation, reference, enabled, started,
         <span>{number(v.pending)} queued</span><span>{number(remaining)} waiting</span><span>{number(v.failed)} failed</span>
       </div>
       {v.warning && <p role="alert">{v.warning}</p>}
-      <p>{v.paused?"New batches are paused. Queued backups can finish." :
-        inactive?"The selected customers are no longer active. Change the selection to continue." :
-        !v.target?"Add a demo customer in Padma Market, then refresh the count." :
-        complete?"DataGhor will keep checking for changes to these customers.":v.direct?"Padma Market identifies changed rows. DataGhor reads only the selected profile columns. Confirmation follows the encrypted local write.":"Padma Market sends the selected fields in batches. Confirmed means the local database saved the current version."}</p>
+      <p>{v.paused?"Paused. Queued backups can finish." :
+        inactive?"Choose active customers to continue." :
+        !v.target?"Add a customer in Padma Market and refresh." :
+        complete?"Sync stays on for these customers.":v.direct?"Only selected fields sync. Confirmation follows the encrypted write.":"Confirmed means the latest version was saved."}</p>
       {v.direct && <div className={styles.preview}>
         <strong>Import policy</strong><span>{v.fields.join(", ")}</span>
         <strong>Skipped by this policy</strong><span>{v.headings.filter(key=>!v.fields.includes(key)).join(", ") || "None"}</span>

@@ -18,7 +18,8 @@ from app.core.access import Db
 from app.core.auth import SessionInfo, issue_session
 from app.core.config import Settings, settings
 from app.core.contracts import Actor, Role
-from app.core.demo import COMPANY_ID
+from app.core.db import sessions
+from app.core.demo import COMPANY_ID, STAFF_EMAILS, demo_actor
 from app.core.models import Company, Subject
 from app.features.catalog_consent.models import Account, CompanyApplication
 from app.features.catalog_consent.otp import send_code
@@ -30,6 +31,9 @@ router = APIRouter(prefix="/session", tags=["Registration and sign-in"])
 Email = Annotated[str, StringConstraints(
     strip_whitespace=True, to_lower=True, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$",
 )]
+Username = Annotated[str, StringConstraints(
+    strip_whitespace=True, to_lower=True, max_length=64, pattern=r"^[a-zA-Z0-9._-]+$",
+)]
 Secret = Annotated[str, StringConstraints(min_length=10, max_length=128)]
 # Redis expires the challenge after five minutes.
 OTP_LIFETIME = 300
@@ -37,6 +41,7 @@ OTP_LIFETIME = 300
 
 class Registration(BaseModel):
     kind: Literal["customer", "company"]
+    username: Username
     name: str = Field(min_length=2, max_length=120)
     email: Email
     phone: str = Field(pattern=r"^\+8801[3-9]\d{8}$")
@@ -44,11 +49,10 @@ class Registration(BaseModel):
     nid: str | None = Field(None, pattern=r"^(\d{10}|\d{13}|\d{17})$")
     trade_license: str | None = Field(None, min_length=3, max_length=100)
     registration_number: str | None = Field(None, min_length=3, max_length=35)
-    officer_email: Email | None = None
 
 
 class SignIn(BaseModel):
-    email: Email
+    username: Username
     password: Secret
 
 
@@ -85,6 +89,29 @@ def otp_digest(challenge: UUID, code: str) -> str:
     return hmac.digest(secret.get_secret_value().encode(), f"{challenge}:{code}".encode(), "sha256").hex()
 
 
+def seed_staff() -> None:
+    config = settings()
+    if not config.demo_mode or not config.admin_password or not config.reviewer_password:
+        return
+    passwords = {
+        Role.COMPANY_DEVELOPER: config.admin_password,
+        Role.COMPLIANCE_OFFICER: config.reviewer_password,
+    }
+    with sessions("main").begin() as db:
+        for role, secret in passwords.items():
+            actor = demo_actor(role)
+            email = STAFF_EMAILS[role]
+            account = db.get(Account, actor.actor_id)
+            password = secret.get_secret_value()
+            if account is None:
+                db.add(Account(id=actor.actor_id, company_id=COMPANY_ID, email=email,
+                               username=email.split("@")[0], phone="", password_hash=hash_password(password), role=role))
+            elif (account.email, account.role, account.company_id) != (email, role, COMPANY_ID):
+                raise RuntimeError("Demo staff identity conflicts with an existing account.")
+            elif not check_password(password, account.password_hash):
+                account.password_hash = hash_password(password)
+
+
 def require_customer_enrollment(db: Db, company_id: UUID) -> None:
     """Serialize new Padma profiles with disconnects, including re-enrollment after erasure."""
     if not settings().pairing_secret or company_id != COMPANY_ID:
@@ -98,6 +125,8 @@ def require_customer_enrollment(db: Db, company_id: UUID) -> None:
 
 @router.post("/register", status_code=201)
 def register(body: Registration, db: Db) -> dict:
+    if body.username in {"admin", "reviewer"}:
+        raise HTTPException(409, "That username is taken. Choose another one.")
     account_id = uuid4()
     if body.kind == "customer":
         if not body.nid:
@@ -107,12 +136,12 @@ def register(body: Registration, db: Db) -> dict:
         company_id, subject_id, role = COMPANY_ID, uuid4(), Role.CUSTOMER
         nonce, ciphertext = seal_payload(f"account-identity:{account_id}", {"nid": body.nid})
     else:
-        if not (body.trade_license and body.registration_number and body.officer_email):
-            raise HTTPException(422, "Provide a trade license, TIN or BIN, and officer email.")
+        if not (body.trade_license and body.registration_number):
+            raise HTTPException(422, "Provide a trade license and a TIN or BIN.")
         company_id, subject_id, role = uuid4(), None, Role.COMPANY_DEVELOPER
         nonce = ciphertext = None
     account = Account(
-        id=account_id, company_id=company_id, subject_id=subject_id, email=body.email,
+        id=account_id, company_id=company_id, subject_id=subject_id, email=body.email, username=body.username,
         phone=body.phone, password_hash=hash_password(body.password), role=role,
         identity_nonce=nonce, identity_ciphertext=ciphertext,
     )
@@ -127,25 +156,32 @@ def register(body: Registration, db: Db) -> dict:
                 db.flush()
                 db.add(CompanyApplication(
                     company_id=company_id, trade_license=body.trade_license,
-                    registration_number=body.registration_number, officer_email=body.officer_email,
+                    registration_number=body.registration_number, officer_email=body.email,
                     state="pending",
                 ))
             db.add(account)
     except IntegrityError as exc:
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "catalog_accounts_username_key":
+            raise HTTPException(409, "That username is taken. Choose another one.") from exc
         raise HTTPException(409, "Could not create this account. Try signing in.") from exc
     return {"registered": True, "role": role}
 
 
 def local_challenge(config: Settings, email: str) -> bool:
-    """Only an explicitly selected demo inbox can receive a real OTP.
+    """Decide whether demo mode shows the code on screen instead of emailing it.
 
-    The storefront signs in synthetic accounts via the local code. Do not
-    switch those accounts to real email when a provider key is installed.
+    Demo staff and .test accounts never receive mail. With Resend set
+    up, every other address gets its code by email. Setting a demo recipient
+    narrows that to the one address.
     """
     if not config.demo_mode:
         return False
+    if email.lower() in STAFF_EMAILS.values():
+        return True
+    if not config.resend_api_key or email.lower().endswith(".test"):
+        return True
     recipient = config.resend_demo_recipient
-    return not recipient or email.lower() != recipient.lower()
+    return bool(recipient) and email.lower() != recipient.lower()
 
 
 def send_otp(email: str, code: str) -> None:
@@ -157,18 +193,18 @@ def begin_login(body: SignIn, request: Request, db: Db) -> Challenge:
     redis = redis_client()
     ip = request.client.host if request.client else "unknown"
     try:
-        for label, limit in ((body.email, 6), (ip, 60)):
+        for label, limit in ((body.username, 6), (ip, 60)):
             key = "login-rate:" + hashlib.sha256(label.encode()).hexdigest()
             with redis.pipeline() as pipe:
                 attempts, _ = pipe.incr(key).expire(key, OTP_LIFETIME, nx=True).execute()
             if attempts > limit:
                 raise HTTPException(429, "Too many sign-in attempts. Try again in five minutes.")
-        account = db.scalar(select(Account).where(Account.email == body.email))
+        account = db.scalar(select(Account).where(Account.username == body.username))
         if account is None:
             hash_password(body.password, b"\x00" * 16)
-            raise HTTPException(401, "Email or password is incorrect.")
+            raise HTTPException(401, "Username or password is incorrect.")
         if not check_password(body.password, account.password_hash):
-            raise HTTPException(401, "Email or password is incorrect.")
+            raise HTTPException(401, "Username or password is incorrect.")
         challenge, code = uuid4(), f"{secrets.randbelow(1_000_000):06d}"
         demo = local_challenge(settings(), account.email)
         if not demo:
@@ -209,5 +245,5 @@ def verify_login(body: Confirm, response: Response, db: Db) -> SessionInfo:
                     subject_id=account.subject_id,
                 )
             issue_session(response, actor)
-            return SessionInfo(**actor.model_dump(), demo=False)
+            return SessionInfo(**actor.model_dump(), demo=actor == demo_actor(actor.role))
     raise HTTPException(401, "The code was incorrect, used, or expired. Sign in again for a new code.")

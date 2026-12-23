@@ -23,7 +23,7 @@ def test_choosing_a_demo_account_is_scoped_and_still_needs_review(project_demo, 
             db.flush()
             db.add(SourceLink(company_id=COMPANY_ID, subject_id=member, source="padma-market",
                               reference=f"PM-{i}", linked_at=datetime.now(UTC)))
-        db.add(Account(id=uuid4(), company_id=COMPANY_ID, subject_id=normal, email="private@example.com",
+        db.add(Account(id=uuid4(), company_id=COMPANY_ID, subject_id=normal, username="private", email="private@example.com",
                        role="customer", phone="0000000", password_hash="test"))
 
     def login(role):

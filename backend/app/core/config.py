@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     dhaka_db: str = "postgresql+psycopg://dataghor@localhost:5433/dataghor"
     redis_url: str = "redis://localhost:6379/0"
     demo_mode: bool = False
+    admin_password: SecretStr | None = Field(None, min_length=10, max_length=128)
+    reviewer_password: SecretStr | None = Field(None, min_length=10, max_length=128)
     session_secret: SecretStr | None = None
     session_namespace: str = Field("dataghor", pattern=r"^[a-z][a-z0-9_]{0,31}$")
     backup_key: SecretStr | None = None
@@ -74,6 +76,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def require_demo_secret(self):
+        if bool(self.admin_password) != bool(self.reviewer_password):
+            raise ValueError("Configure both demo staff passwords together.")
         if self.demo_mode and (
             self.session_secret is None or len(self.session_secret.get_secret_value()) < 32
         ):

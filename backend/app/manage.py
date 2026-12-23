@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.demo import seed_foundation
 from app.core.health import WORKER_HEARTBEAT
 from app.features.catalog_consent import runtime as catalog_runtime
+from app.features.catalog_consent.identity import seed_staff
 from app.features.export_alerts import deliver_export_alert
 from app.features.integration.scans import scan_configured_sources
 from app.features.partner_corrections import runtime as partners_runtime
@@ -31,6 +32,7 @@ def seed() -> None:
     if not settings().demo_mode:
         raise SystemExit("Fixture loading requires DATAGHOR_DEMO_MODE=true.")
     seed_foundation()
+    seed_staff()
     for feature in (catalog_runtime, runtime, secure_runtime, partners_runtime):
         feature.seed()
 

@@ -12,6 +12,7 @@ from app.core.config import Settings, settings
 from app.core.contracts import Category, ScanFinding
 from app.core.db import sessions
 from app.core.demo import COMPANY_ID, DEMO_PARTNER_ID, SUBJECT_ID
+from app.features.catalog_consent.identity import local_challenge
 from app.features.integration.destinations import destination_denial, destination_key
 from app.features.partner_corrections.models import Checkout, Notice
 
@@ -51,10 +52,10 @@ def test_demo_email_challenge_is_private_single_use_and_opt_in(project_demo, mon
     monkeypatch.setattr(httpx, "post", send)
 
     def register(address):
-        auth = {"email": address, "password": "demo-only-pass"}
+        auth = {"username": str(uuid4()), "password": "demo-only-pass"}
         result = client.post(API + "/session/register", json={
             "kind": "customer", "name": "Demo Customer", "nid": "1234567890",
-            "phone": "+8801700000042", **auth,
+            "phone": "+8801700000042", "email": address, **auth,
         })
         assert result.status_code == 201
         return auth
@@ -221,3 +222,9 @@ def test_pending_corrections_wait_but_deletion_notices_still_flow(project_demo, 
         assert [row["action_type"] for row in client.get(url).json()] == ["deletion"]
     monkeypatch.setattr(httpx, "get", approved)
     assert {row["action_type"] for row in client.get(url).json()} == {"correction", "deletion"}
+
+
+def test_codes_follow_the_sign_in_address_without_a_fixed_recipient(project_demo, monkeypatch):
+    configure(monkeypatch, RESEND_API_KEY="test-only", DATAGHOR_RESEND_FROM="login@example.com")
+    assert not local_challenge(settings(), "anyone@example.com")
+    assert local_challenge(settings(), "customer@padma.test")

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app.core.config import settings
 from app.core.contracts import Actor, Role
 from app.core.db import sessions
-from app.core.demo import demo_actor
+from app.core.demo import STAFF_EMAILS, demo_actor
 from app.core.models import Subject
 
 router = APIRouter(prefix="/session", tags=["Session"])
@@ -26,7 +26,9 @@ def signer() -> URLSafeTimedSerializer:
     secret = settings().session_secret
     if secret is None:
         raise HTTPException(503, "Session signing is unavailable.")
-    return URLSafeTimedSerializer(secret.get_secret_value(), salt="dataghor-session-v1")
+    # Retire cookies issued through the role picker when staff sign-in is enabled.
+    salt = "dataghor-staff-v1" if settings().admin_password else "dataghor-session-v1"
+    return URLSafeTimedSerializer(secret.get_secret_value(), salt=salt)
 
 
 def set_session_cookie(response: Response, name: str, token: str) -> None:
@@ -134,7 +136,7 @@ def sign_out(response: Response) -> None:
 
 @router.post("/demo/{role}")
 def start_demo_session(role: Role, request: Request, response: Response) -> SessionInfo:
-    if not settings().demo_mode:
+    if not settings().demo_mode or (settings().admin_password and role in (*STAFF_EMAILS, Role.SYSTEM_ADMIN)):
         raise HTTPException(404, "Demo sessions are disabled.")
     require_same_origin(request)
     token = request.cookies.get(session_cookie_name())

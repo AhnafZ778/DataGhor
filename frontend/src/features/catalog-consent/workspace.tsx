@@ -33,7 +33,7 @@ function Scan({ officer }: { officer: boolean }) {
     </div>
     <Feedback error={result.error} loading={result.loading} />
     <Feedback {...action} />
-    {!result.loading && result.data?.length === 0 && <Empty>Run a scan to see column classifications.</Empty>}
+    {!result.loading && result.data?.length === 0 && <Empty>Run a scan to see results.</Empty>}
     {result.data && result.data.length > 0 && <div className="feature-list">
       {result.data.map((finding) => <FindingRow key={finding.id} finding={finding} officer={officer} reload={result.reload} />)}
     </div>}
@@ -98,7 +98,7 @@ function Permissions() {
     }}>
       <option value="en">English</option><option value="bn">বাংলা</option>
     </select></div>
-    <p lang={language}>{language === "bn" ? "প্রতিটি কাজের জন্য আলাদা অনুমতি দিন বা প্রত্যাহার করুন।" : "Give or withdraw permission for each purpose separately."}</p>
+    <p lang={language}>{language === "bn" ? "যেকোনো সময় অনুমতি প্রত্যাহার করতে পারেন।" : "Withdraw anytime to stop future sharing."}</p>
     <Feedback error={result.error} loading={result.loading} />
     <Feedback {...change} />
     <div className="feature-list" lang={language}>
@@ -132,8 +132,8 @@ function Disputes({ customer }: { customer: boolean }) {
       <h3>Refused {row.field} correction</h3><p>{row.refusal_reason}</p>
       <div><button className="data-button" disabled={action.busy} onClick={() => void action.run(
         () => request(catalog + "/disputes/" + row.id, { method: "PUT", body: JSON.stringify({ notify_authority: true }) }),
-        "Record marked disputed. Authority notification requested.",
-      )}>Dispute and request Authority notice</button></div>
+        "Dispute recorded. Notice requested.",
+      )}>Dispute and request notice</button></div>
     </article>)}
     {disputes.data?.map((row) => <article className="feature-row" key={row.correction_id}>
       <h3>{row.status}</h3><p>{row.reason}</p>
@@ -160,14 +160,14 @@ export default function CatalogWorkspace() {
   const developer = actor?.role === "company_developer";
   return <>
     <header className="page-heading"><h1>Catalog & consent</h1>
-      <p>Classify database columns, manage customer permissions, and review disputes.</p></header>
+      </header>
     <div className="feature-stack" key={actor?.actor_id}>
       {loading && <Feedback loading />}
       {!loading && !actor && <Panel title="Sign in to open this workspace"><div><Link href="/sign-in" className="data-link">Sign in</Link></div></Panel>}
       {customer && <Permissions />}
       {(officer || developer) && <Scan officer={officer} />}
       {(officer || customer) && <Disputes customer={customer} />}
-      {actor && !customer && !officer && !developer && <Empty>This workspace serves customers, compliance officers, and company developers.</Empty>}
+      {actor && !customer && !officer && !developer && <Empty>Choose a customer, reviewer or developer account.</Empty>}
     </div>
   </>;
 }

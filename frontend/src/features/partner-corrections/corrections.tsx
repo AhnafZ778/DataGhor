@@ -45,12 +45,12 @@ export function Corrections({ customer, subject }: { customer: boolean; subject?
     void action.run(async () => {
       await request(base + "/corrections", { method: "POST", body });
       form.reset();
-    }, "Correction submitted for officer review.");
+    }, "Sent for review.");
   }
   return <>
     {customer && <CustomerNotices />}
     {customer && <Panel title="Request a correction">
-      <p>For this demo, upload a synthetic NID or passport image for manual review.</p>
+      <p>Upload a sample NID or passport only.</p>
       <form className="data-form" onSubmit={submit}>
         <Field label="Field to correct"><select name="field"><option value="name">Name</option><option value="address">Address</option></select></Field>
         <Field label="Correct value"><input name="value" required minLength={2} maxLength={240} /></Field>
@@ -93,7 +93,7 @@ export function Corrections({ customer, subject }: { customer: boolean; subject?
                 approve: true, appeal_refused_at: row.status === "appealed" ? row.customer_notified_at : null,
               }),
             },
-          ), "Correction approved. Source and partner updates are tracked separately.")}>Approve correction</button></div>
+          ), "Approved. Track source and partner updates separately.")}>Approve correction</button></div>
           <form className="data-form" onSubmit={(event) => {
             event.preventDefault();
             const refusal_reason = new FormData(event.currentTarget).get("reason");
@@ -101,7 +101,7 @@ export function Corrections({ customer, subject }: { customer: boolean; subject?
               method: "PUT", body: JSON.stringify({
                 approve: false, refusal_reason, appeal_refused_at: row.status === "appealed" ? row.customer_notified_at : null,
               }),
-            }), "Written refusal sent to customer inbox.");
+            }), "Refusal sent.");
           }}>
             <Field label="Written refusal reason"><input name="reason" minLength={5} maxLength={400} required /></Field>
             <div><button className="data-button danger" disabled={action.busy}>Refuse correction</button></div>
@@ -115,7 +115,7 @@ export function Corrections({ customer, subject }: { customer: boolean; subject?
           void action.run(() => request(base + "/corrections/" + row.id + "/reporting",
             { method: "PUT", body: JSON.stringify({ reference }) }), "Reporting reference recorded.");
         }}>
-          <Field label="Reporting or propagation reference, if applicable"><input name="reference" minLength={4} maxLength={120} required /></Field>
+          <Field label="Filing reference, if any"><input name="reference" minLength={4} maxLength={120} required /></Field>
           <div><button className="data-button secondary" disabled={action.busy}>Record reference</button></div>
         </form>}
       </article>)}

@@ -20,7 +20,7 @@ export function ProcessingRegister() {
   const action = useAction(result.reload);
 
   return <Panel title="Processing register">
-    <p>Record the company’s processing activities and publish a new version when its policy changes.</p>
+    <p>Publish a new version when policy changes.</p>
     <Feedback {...action} />
     <Feedback loading={result.loading} error={result.error} />
     <details open={editing ? true : undefined}>

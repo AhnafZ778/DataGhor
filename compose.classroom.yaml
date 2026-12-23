@@ -1,0 +1,79 @@
+# Overlay for two Vercel sites and a private synthetic dataset.
+services:
+  web:
+    profiles: [local-only]
+  api:
+    ports: !reset []
+    restart: unless-stopped
+  worker:
+    restart: unless-stopped
+    environment:
+      DATAGHOR_ALERT_CHANNEL: ${DATAGHOR_ALERT_CHANNEL:-disabled}
+      DATAGHOR_ALERT_RESEND_KEY: ${DATAGHOR_ALERT_RESEND_KEY:-}
+      DATAGHOR_ALERT_FROM: ${DATAGHOR_ALERT_FROM:-}
+      DATAGHOR_ALERT_TO: ${DATAGHOR_ALERT_TO:-}
+  main-db:
+    restart: unless-stopped
+  dhaka-db:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+  padma-source:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    volumes:
+      - padma-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: helper
+      POSTGRES_USER: helper
+      POSTGRES_PASSWORD: ${HELPER_DB_PASSWORD:?Run scripts/classroom.py}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U helper -d helper"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  padma:
+    build: ./DataGhor-helper
+    restart: unless-stopped
+    depends_on:
+      padma-source:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://helper:${HELPER_DB_PASSWORD}@padma-source:5432/helper
+      DATAGHOR_API_ORIGIN: http://api:8000
+      DATAGHOR_DASHBOARD_ORIGIN: ${DATAGHOR_PUBLIC_ORIGIN:?Set dashboard URL}
+      HELPER_PUBLIC_ORIGIN: ${HELPER_PUBLIC_ORIGIN:?Set helper URL}
+      DATAGHOR_SESSION_NAMESPACE: ${DATAGHOR_SESSION_NAMESPACE}
+      DATAGHOR_TENANT_ID: ${DATAGHOR_TENANT_ID}
+      DATAGHOR_PARTNER_ID: ${DATAGHOR_PARTNER_ID}
+      DATAGHOR_PAIRING_SECRET: ${DATAGHOR_PAIRING_SECRET:?Missing pairing secret}
+      HELPER_SECRET: ${HELPER_SECRET:?Missing helper secret}
+      HELPER_SCANNER_PASSWORD: ${HELPER_SCANNER_PASSWORD:?Missing scanner password}
+      HELPER_SYNC_ENABLED: "true"
+      HELPER_ENTITLEMENT_LABEL: Classroom demo
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/customers').then(r=>{if(!r.ok)process.exit(1)})"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+  gateway:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      padma:
+        condition: service_healthy
+    environment:
+      CLASSROOM_AUTH: ${CLASSROOM_AUTH:?Use scripts/classroom.py}
+      SITE: ${CLASSROOM_SITE:-:8080}
+      DASHBOARD: ${DATAGHOR_PUBLIC_ORIGIN}
+      SHOP: ${HELPER_PUBLIC_ORIGIN}
+    ports:
+      - "127.0.0.1:19100:8080"
+    volumes:
+      - ./deploy/Classroom.Caddyfile:/etc/caddy/Caddyfile:ro
+      - classroom-certificates:/data
+volumes:
+  padma-data:
+  classroom-certificates:

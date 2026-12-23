@@ -77,7 +77,7 @@ function StorageSession({ actor }: { actor: Actor }) {
           setData(next);
           setRefreshError("");
         }
-      } catch { setRefreshError("The action completed. Refreshing the workspace failed."); }
+      } catch { setRefreshError("Saved. Refresh to see changes."); }
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "The action failed.");
@@ -113,7 +113,7 @@ function StorageSession({ actor }: { actor: Actor }) {
             </ul>
           </section>}
           {actor.role === "compliance_officer" && <ProcessingRegister />}
-          {actor.role === "system_admin" && <p className="alert">Choose an officer, customer or developer role to use this workspace.</p>}
+          {actor.role === "system_admin" && <p className="alert">Choose an officer, customer or developer account.</p>}
         </>
       )}
     </>
@@ -124,10 +124,10 @@ export function StorageWorkspace() {
   const { actor, loading } = useSession();
   return (
     <>
-      <header className="page-heading"><h1>Storage &amp; retention</h1><p>Monitor restricted backups, verify consent receipts, and review erasure requests.</p></header>
+      <header className="page-heading"><h1>Storage &amp; retention</h1></header>
       {loading ? <p role="status">Checking your session…</p> : actor
         ? <StorageSession key={actor.actor_id + String(actor.company_id)} actor={actor} />
-        : <p className="alert">Choose a demo role in the header to open the workspace.</p>}
+        : <p className="alert">Select a demo role.</p>}
     </>
   );
 }

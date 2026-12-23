@@ -104,7 +104,7 @@ export async function GET(req: NextRequest, context: Context) {
 
 export async function POST(req: NextRequest, context: Context) {
   try {
-    if (!permittedOrigin(req)) return json({ error: "Open this request from the local helper." }, 403);
+    if (!permittedOrigin(req)) return json({ error: "Open this request from Padma Market." }, 403);
     const parts = (await context.params).path ?? [];
     const [area, id, action] = parts;
     if (manual && area === "connection" && id === "disconnect" && parts.length === 2) {
@@ -138,7 +138,7 @@ export async function POST(req: NextRequest, context: Context) {
         await linkCustomer(customerId);
         const response = json({ id: customerId });
         response.cookies.set(previewCookie, previewToken(customerId), {
-          httpOnly: true, sameSite: "strict", path: "/", maxAge: previewSeconds,
+          httpOnly: true, secure: !!process.env.HELPER_PUBLIC_ORIGIN, sameSite: "strict", path: "/", maxAge: previewSeconds,
         });
         return response;
       }

@@ -1,18 +1,18 @@
 "use client";
 
-import { ArrowDownUp, ChevronRight, ClipboardCheck, Database, Fingerprint, Home, ShieldCheck, Waypoints } from "lucide-react";
+import { ChevronRight, ClipboardCheck, Database, Fingerprint, Home, ShieldCheck, Waypoints } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 
-import { companyDemoRoles, isCompanyDemoRole, roles, useSession } from "./session";
+import { roles, useSession } from "./session";
 import { workspaces } from "./workspaces";
 
 const icons = [Database, ShieldCheck, Fingerprint, Waypoints];
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { actor, loading, selectRole, restoreAccount, signOut, demoEnabled } = useSession();
+  const { actor, signOut, demoEnabled } = useSession();
   const [error, setError] = useState("");
   const [switching, setSwitching] = useState(false);
   const selected = workspaces.find(({ href }) => pathname.startsWith(href));
@@ -20,7 +20,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const currentPage = selected?.label ?? ({
     "/": "Overview", "/review": "Walkthrough review", "/references": "Control references", "/sign-in": "Account",
   } as Record<string, string>)[pathname] ?? "Workspace";
-  const sessionChoice = actor?.demo && isCompanyDemoRole(actor.role) ? actor.role : "";
 
   async function changeSession(action: () => Promise<void>) {
     setError("");
@@ -60,19 +59,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span>{currentPage}</span>
           </div>
           <div className="row-actions">
-            {demoEnabled && <label className="role-control">
-              <ArrowDownUp size={15} aria-hidden />
-              <span className="visually-hidden">Demo role</span>
-              <select value={sessionChoice} disabled={loading || switching} onChange={(event) => {
-                const role = event.currentTarget.value;
-                if (isCompanyDemoRole(role)) void changeSession(() => selectRole(role));
-              }}>
-                <option value="" disabled>Choose a company role</option>
-                {companyDemoRoles.map((role) => <option key={role} value={role}>{roles[role]}</option>)}
-              </select>
-            </label>}
-            {actor?.demo && actor.can_return_to_account &&
-              <button className="data-button secondary" disabled={switching} onClick={() => void changeSession(restoreAccount)}>Return to my account</button>}
+            {actor && <span>{roles[actor.role]}</span>}
             {actor &&
               <button className="data-button secondary" disabled={switching} onClick={() => void changeSession(signOut)}>Sign out</button>}
             {!actor &&

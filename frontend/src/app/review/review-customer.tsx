@@ -78,19 +78,15 @@ function CaseReview({ subject, initial }: { subject: string; initial?: Kind }) {
 }
 
 export function ReviewCustomer({ subject, initial }: { subject: string; initial?: Kind }) {
-  const { actor, loading, selectRole, demoEnabled } = useSession();
-  const switching = useAction();
+  const { actor, loading } = useSession();
   return <>
-    <header className={styles.review}><h1>Walkthrough review</h1><p>Decide here. Follow the result on the live map in Padma Market.</p></header>
+    <header className={styles.review}><h1>Walkthrough review</h1><p>See the result in Padma Market.</p></header>
     {loading && <Feedback loading />}
     {!loading && !subject && <Panel title="Choose a customer in Padma Market">
-      <p>Open Review this customer from its live trace.</p><ShopLink/>
+      <p>Open the customer’s live trace.</p><ShopLink/>
     </Panel>}
     {!loading && !!subject && actor?.role !== "compliance_officer" && <Panel title="Open the reviewer session">
-      <Feedback {...switching} />
-      {demoEnabled ? <button type="button" className="data-button" disabled={switching.busy}
-        onClick={() => void switching.run(() => selectRole("compliance_officer"))}>Continue as compliance reviewer</button>
-        : <Link href="/sign-in" className="data-link">Sign in as compliance reviewer</Link>}
+      <Link href="/sign-in" className="data-link">Sign in as compliance reviewer</Link>
     </Panel>}
     {!!subject && actor?.role === "compliance_officer" && <CaseReview key={actor.actor_id + subject + initial} subject={subject} initial={initial} />}
   </>;

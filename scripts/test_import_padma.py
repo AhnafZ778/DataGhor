@@ -37,9 +37,9 @@ class HostedSetup(unittest.TestCase):
         self.assertTrue(Path(params["sslrootcert"]).is_file())
         self.assertEqual((params["host"], params["user"]), ("db.prisma.io", "padma-user"))
         self.assertFalse(self.provision.call_args.kwargs["roles"])
-        config = self.root / ".env.dg-cloud"
+        config = self.root / ".env"
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
-        env = setup.present.demo["read_env"](config)
+        env = setup.Profile(self.root, "cloud").read()
         self.assertEqual(env["PADMA_SOURCE_KIND"], "prisma")
         self.assertNotIn("private-reader-only", env["PADMA_SOURCE_PASSWORD"])
         dsn = json.loads(env["DATAGHOR_SCAN_CONNECTIONS"].strip("'"))[
@@ -60,7 +60,7 @@ class HostedSetup(unittest.TestCase):
         self.assertNotIn("private-app-only", str(result.exception))
         self.provision.assert_not_called()
         self.docker.assert_not_called()
-        self.assertFalse((self.root / ".env.dg-cloud").exists())
+        self.assertFalse(setup.Profile(self.root, "cloud").exists())
 
     def test_only_the_direct_prisma_string_is_accepted(self):
         for value in [

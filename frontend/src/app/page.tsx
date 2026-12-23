@@ -135,9 +135,7 @@ export default function Overview() {
 }
 
 function OverviewContent() {
-  const { actor, loading, demoEnabled, pairing, selectRole } = useSession();
-  const [switching,setSwitching] = useState(false);
-  const [failed,setFailed] = useState(false);
+  const { actor, loading } = useSession();
   const params = useSearchParams();
   const caseId = params.get("case")?.toLowerCase() ?? "";
   if ((caseId || params.get("view")==="requests") && (actor?.role === "compliance_officer" || actor?.role === "company_developer")) {
@@ -151,19 +149,11 @@ function OverviewContent() {
     <div className={styles.headline}>
       <h1>Data protection overview</h1>
       {loading ? <p role="status">Loading workspace…</p> : <>
-        <p>Sign in to see your protection status, requests, and API activity.</p>
+        <p>Sign in to view your account.</p>
         <div className="row-actions">
-          {demoEnabled && <button className="data-button" disabled={switching} onClick={async()=>{
-            setFailed(false);
-            setSwitching(true);
-            try { await selectRole(pairing ? "company_developer" : "compliance_officer"); }
-            catch { setFailed(true); }
-            finally { setSwitching(false); }
-          }}>{pairing ? "Continue as company admin" : "Continue as compliance reviewer"}</button>}
-          <Link href="/sign-in" className="data-link secondary">Sign in or register</Link>
+          <Link href="/sign-in" className="data-link">Sign in or register</Link>
           <ShopLink/>
         </div>
-        {failed && <p role="alert">Could not open the demo session. Please try again.</p>}
       </>}
     </div>
     <div className={styles.instrument} aria-hidden="true" />

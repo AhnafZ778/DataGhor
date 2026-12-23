@@ -53,7 +53,7 @@ export function RecordPanel({ records, subjects, busy, run }: {
         <h2 id="backup-title"><Database size={20} aria-hidden /> Dhaka backup</h2>
         {subjects.length > 0 && <button className={styles.button} type="button" onClick={() => { setAdding(!adding); setEditing(null); }}>Add a record</button>}
       </div>
-      <p className={styles.hint}>Restricted fields are encrypted before this local Dhaka stand-in acknowledges the write. <Link href="/secure-access" className={styles.vaultLink}>Open the token vault</Link>.</p>
+      <p className={styles.hint}>The demo encrypts restricted fields before backup. <Link href="/secure-access" className={styles.vaultLink}>Open the token vault</Link>.</p>
       {(adding || editing) && (
         <form className={styles.form} key={editing?.id ?? "new"} onSubmit={(event) => void save(event)}>
           <div className={styles.fields}>

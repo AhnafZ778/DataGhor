@@ -50,5 +50,6 @@ export function openSession(id: number, value: string) {
 export function permittedOrigin(request: Request) {
   const port = process.env.HELPER_PORT || "3001";
   const origin = request.headers.get("origin");
+  if (process.env.HELPER_PUBLIC_ORIGIN) return origin === process.env.HELPER_PUBLIC_ORIGIN;
   return origin === "http://localhost:" + port || origin === "http://127.0.0.1:" + port;
 }

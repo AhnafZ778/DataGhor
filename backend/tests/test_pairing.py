@@ -47,7 +47,7 @@ def test_connection_is_single_use_and_revocable(project_demo, monkeypatch):
     signed_in(client)
     assert client.get(BASE).json()["linked"] == 0
     signup = "/api/v1/session/register"
-    customer = {"kind": "customer", "email": "padma@example.test", "phone": "+8801700000011",
+    customer = {"kind": "customer", "username": "padma", "email": "padma@example.test", "phone": "+8801700000011",
                 "name": "Test Customer", "nid": "1234567890", "password": "local-test-only"}
     assert client.post(signup, json=customer).status_code == 403
     first = client.post(BASE + "/invite").json()

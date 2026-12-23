@@ -1,0 +1,59 @@
+# Apply over compose.yaml on the API host. Vercel builds frontend/ independently.
+name: dataghor-hosted
+
+x-hosted: &hosted
+  DATAGHOR_DEMO_MODE: "false"
+  DATAGHOR_SECURE_COOKIES: "true"
+  DATAGHOR_PUBLIC_ORIGIN: ${DATAGHOR_PUBLIC_ORIGIN:?Set the HTTPS frontend origin}
+  DATAGHOR_PAIRING_SECRET: ""
+  DATAGHOR_ALERT_CHANNEL: ${DATAGHOR_ALERT_CHANNEL:-disabled}
+
+services:
+  web:
+    profiles: [local-only]
+  main-db:
+    restart: unless-stopped
+  dhaka-db:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+  api:
+    restart: unless-stopped
+    ports: !reset []
+    environment:
+      <<: *hosted
+      DATAGHOR_ADMIN_PASSWORD: ""
+      DATAGHOR_REVIEWER_PASSWORD: ""
+      DATAGHOR_RESEND_DEMO_RECIPIENT: ""
+    command:
+      - sh
+      - -ec
+      - |
+        python -m app.manage migrate
+        exec uvicorn app.main:app --host 0.0.0.0 --no-access-log
+  worker:
+    restart: unless-stopped
+    environment:
+      <<: *hosted
+      DATAGHOR_ALERT_RESEND_KEY: ${DATAGHOR_ALERT_RESEND_KEY:-}
+      DATAGHOR_ALERT_FROM: ${DATAGHOR_ALERT_FROM:-}
+      DATAGHOR_ALERT_TO: ${DATAGHOR_ALERT_TO:-}
+  gateway:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      API_DOMAIN: ${DATAGHOR_API_DOMAIN:?Set the public API hostname without https}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy-config:/config
+
+volumes:
+  certificates:
+  caddy-config:

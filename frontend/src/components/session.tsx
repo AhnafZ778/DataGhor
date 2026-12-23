@@ -12,12 +12,6 @@ export const roles = {
   system_admin: "System administrator",
 };
 export type Role = keyof typeof roles;
-export const companyDemoRoles = ["company_developer", "compliance_officer"] as const satisfies readonly Role[];
-type CompanyDemoRole = typeof companyDemoRoles[number];
-
-export function isCompanyDemoRole(value: string): value is CompanyDemoRole {
-  return companyDemoRoles.some((role) => role === value);
-}
 
 export type Actor = {
   actor_id: string;
@@ -33,8 +27,6 @@ type Session = {
   setActor: (actor: Actor | null) => void;
   actor: Actor | null;
   loading: boolean;
-  selectRole: (role: CompanyDemoRole) => Promise<void>;
-  restoreAccount: () => Promise<void>;
   signOut: () => Promise<void>;
 };
 const Context = createContext<Session | null>(null);
@@ -57,25 +49,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => { live = false; };
   }, []);
 
-  async function selectRole(role: CompanyDemoRole) {
-    setActor(await request<Actor>("/session/demo/" + role, { method: "POST" }));
-  }
-
-  async function restoreAccount() {
-    try {
-      setActor(await request<Actor>("/session/account", { method: "POST" }));
-    } catch (error) {
-      await request<Actor>("/session").then(setActor).catch(() => {});
-      throw error;
-    }
-  }
-
   async function signOut() {
     await requestNoContent("/session", { method: "DELETE" });
     setActor(null);
   }
 
-  return <Context.Provider value={{ actor, loading, selectRole, restoreAccount, signOut, demoEnabled, pairing, setActor }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ actor, loading, signOut, demoEnabled, pairing, setActor }}>{children}</Context.Provider>;
 }
 
 export function useSession(): Session {
