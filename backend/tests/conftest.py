@@ -91,7 +91,7 @@ def offline_providers(monkeypatch):
     """Provider tests set their own local transports, independent of the operator's keys."""
     for name in (
         "OPENROUTER_API_KEY", "RESEND_API_KEY", "DATAGHOR_RESEND_FROM", "DATAGHOR_RESEND_DEMO_RECIPIENT",
-        "DATAGHOR_SUPABASE_URL", "DATAGHOR_SUPABASE_PUBLISHABLE_KEY", "DATAGHOR_SUPABASE_DESTINATIONS",
+        "PRISMA_SERVICE_TOKEN", "DATAGHOR_PRISMA_PROJECT_ID", "DATAGHOR_PRISMA_DESTINATIONS",
     ):
         monkeypatch.delenv(name, raising=False)
     settings.cache_clear()

@@ -39,6 +39,8 @@ class ApiKey(MainBase):
     company_id: Mapped[UUID] = mapped_column(ForeignKey("companies.id"), index=True)
     digest: Mapped[str] = mapped_column(String(64), unique=True)
     hint: Mapped[str] = mapped_column(String(16))
+    paused_case_id: Mapped[UUID | None]
+    bulk_blocks: Mapped[int] = mapped_column(server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     export_scope: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))

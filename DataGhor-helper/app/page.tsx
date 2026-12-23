@@ -11,7 +11,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import parcelHandoff from "./art/parcel-handoff.webp";
-import { api } from "./client";
+import { PairPanel, type Pairing } from "./pairing";
+import { api, ApiError } from "./client";
 import { StorefrontHeader } from "./storefront-header";
 import type { Customer, Delivery } from "@/lib/db";
 import type { Permission } from "@/lib/dataghor";
@@ -23,7 +24,7 @@ type Directory = {
   stats: { customers: number; linked: number; deliveries: number };
   page: number; pages: number; total: number; pageSize: number;
 };
-type Connection = { online: boolean; dashboard: string; entitlement: string };
+type Connection = { pairing?:Pairing|null; online: boolean; dashboard: string; entitlement: string };
 
 
 const tabs = [
@@ -50,8 +51,18 @@ export default function Storefront() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [lang, setLang] = useState<"en" | "bn">("en");
+  const presentation = !!connection?.pairing;
+  const locked = !connection || (presentation && !connection.online);
   const activeId = selected ?? directory?.customers[0]?.id;
-  const activeProfile = profile?.customer.id === activeId ? profile : null;
+  const selectedProfile = profile?.customer.id === activeId ? profile : null;
+  const live = connection?.pairing?.id === activeId ? connection?.pairing?.record : null;
+  // The backup worker can finish before the customer detail poll.
+  const activeProfile = selectedProfile && live &&
+    (selectedProfile.customer.record_version ?? 0) <= live.version ? {
+      ...selectedProfile,
+      customer: { ...selectedProfile.customer, subject_id:live.subject_id, record_id:live.id,
+        sync_stage:"policy_protected", sync_status:live.status, record_version:live.version },
+    } : selectedProfile;
   const pendingFocus = useRef<number | null>(null);
   const lastCustomerButton = useRef<HTMLButtonElement | null>(null);
   const detailHeading = useRef<HTMLHeadingElement | null>(null);
@@ -86,47 +97,72 @@ export default function Storefront() {
 
   useEffect(() => {
     const controller = new AbortController();
-    const delay = setTimeout(() => {
+    const load = () => {
       api<Directory>("customers?q=" + encodeURIComponent(query) + "&page=" + page, { signal: controller.signal })
-        .then(setDirectory).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
-    }, 140);
-    return () => { clearTimeout(delay); controller.abort(); };
-  }, [query, page, revision]);
+        .then(next => {
+          if (controller.signal.aborted) return;
+          if (!Array.isArray(next?.customers) || !next.stats) throw new Error("Customer list unavailable. Try again.");
+          setDirectory(next);
+        }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
+    };
+    const delay = setTimeout(load, 140);
+    const poll = presentation ? setInterval(load, 3000) : undefined;
+    return () => { clearTimeout(delay); clearInterval(poll); controller.abort(); };
+  }, [query, page, revision, presentation]);
 
   useEffect(() => {
-    if (view !== "customers" || !detailOpen || !activeId) return;
+    if (locked || view !== "customers" || !detailOpen || !activeId) return;
     const controller = new AbortController();
     const refresh = () => api<Profile>("customers/" + activeId, { signal: controller.signal })
       .then(setProfile).catch((error: Error) => {
         if (!controller.signal.aborted) {
           setProfile(null);
-          setError(error.message);
+          if (!(error instanceof ApiError && error.status === 403)) setError(error.message);
         }
       });
     void refresh();
     const timer = setInterval(refresh, 5_000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [view, detailOpen, activeId, revision]);
+  }, [view, detailOpen, activeId, revision, locked]);
 
   useEffect(() => {
     const controller = new AbortController();
-    const check = () => api<Connection>("connection", { signal: controller.signal })
-      .then(setConnection).catch(() => {});
+    let timer:ReturnType<typeof setTimeout>;
+    async function check() {
+      let interval=2500;
+      try {
+        const status=await api<Connection>("connection", {signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setConnection(status);
+        if (status.pairing && !status.online) {
+          setView("customers");
+          setProfile(null);
+          setPrivacy(null);
+          setDeliveries(undefined);
+          setMessage("");
+        }
+        interval=status.pairing ? 1750 : 30000;
+      } catch {
+        if (controller.signal.aborted) return;
+        setConnection(previous=>previous && {...previous, online:false,
+          pairing:previous.pairing ? {state:"unavailable"} : null});
+      }
+      timer=setTimeout(check,interval);
+    }
     void check();
-    const timer = setInterval(check, 30_000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, []);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [revision]);
 
   useEffect(() => {
     if (view !== "deliveries") return;
     const controller = new AbortController();
     api<Delivery[]>("deliveries", { signal: controller.signal }).then(setDeliveries)
-      .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
+      .catch((error: Error) => { if (!controller.signal.aborted && !(error instanceof ApiError && error.status === 403)) setError(error.message); });
     return () => controller.abort();
   }, [view, revision]);
 
   async function act(label: string, work: () => Promise<void>) {
-    if (busy) return;
+    if (busy || locked) return;
     setBusy(label);
     setError("");
     setMessage("");
@@ -186,16 +222,19 @@ export default function Storefront() {
   const title = tabs.find((tab) => tab.value === view)?.label;
   return <div className="shell">
     <a className="skip" href="#main">Skip to content</a>
-    <StorefrontHeader dashboard={connection?.dashboard} online={connection?.online}>
+    <StorefrontHeader frozen={connection?.pairing?.state==="frozen"} dashboard={connection?.dashboard} online={connection?.online}>
       {tabs.map(({ value, label, icon: Icon }) => <button type="button" key={value}
-        aria-current={value === view ? "page" : undefined} disabled={!!busy} onClick={() => show(value)}>
+        aria-current={value === view ? "page" : undefined} disabled={!!busy || (locked && value!=="customers")} onClick={() => show(value)}>
         <Icon size={17} aria-hidden /><span>{label}</span>
       </button>)}
-      <Link href="/demo"><Presentation size={17} aria-hidden />Live walkthrough</Link>
+      {locked ? <button type="button" disabled><Presentation size={17} aria-hidden />Live walkthrough</button> :
+        <Link href="/demo"><Presentation size={17} aria-hidden />Live walkthrough</Link>}
     </StorefrontHeader>
     <div className="work">
       <main id="main" tabIndex={-1}>
-        <header className={"page-head" + (view === "customers" ? " merchant-hero" : "")}>
+        {connection?.pairing && view==="customers" ? <PairPanel pairing={connection.pairing}
+          dashboard={connection.dashboard} id={activeId} name={directory?.customers.find(c=>c.id===activeId)?.name}
+          refresh={()=>setRevision(v=>v+1)}/> : <header className={"page-head" + (view === "customers" ? " merchant-hero" : "")}>
           <div>
             {view === "customers" && <p className="merchant-context">Storefront demo</p>}
             <h1>{title}</h1>
@@ -204,12 +243,13 @@ export default function Storefront() {
                 : view === "privacy" ? "Preview consent and data rights for a linked customer."
                   : "Follow courier requests from policy decision to inbox."
             }</p>
-            {view === "customers" && <Link className="button hero-button" href="/demo">Open walkthrough <ArrowRight size={17} aria-hidden /></Link>}
+            {!locked && view === "customers" && <Link className="button hero-button" href="/demo">Open walkthrough <ArrowRight size={17} aria-hidden /></Link>}
           </div>
           {view === "customers" && <div className="merchant-photo">
             <Image src={parcelHandoff} alt="" fill unoptimized loading="eager" sizes="(max-width: 560px) 100vw, 40vw" />
           </div>}
-        </header>
+        </header>}
+        {presentation && locked && connection?.pairing?.state!=="frozen" && <p className="notice" role="status"><ShieldCheck size={16} />Read-only access. Connect DataGhor to add customers, protect records or send deliveries.</p>}
         {error && <p className="notice error" role="alert"><CircleAlert size={16} />{error}<button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={17} /></button></p>}
         {message && <p className="notice success" role="status"><ShieldCheck size={16} />{message}</p>}
         {view === "customers" && <>
@@ -223,9 +263,18 @@ export default function Storefront() {
               <span className="metric-icon"><Icon size={19} aria-hidden /></span>
             </div>)}
           </section>
-          <div className={"customer-grid" + (detailOpen ? "" : " customer-grid-wide")}>
+          <div className={"customer-grid" + (detailOpen && !locked ? "" : " customer-grid-wide")}>
             <section className="panel directory" aria-label="Customer directory">
-              <div className="section-heading directory-head"><h2>Customer directory</h2><span>{directory ? number.format(directory.total) + (directory.total === 1 ? " result" : " results") : ""}</span></div>
+              <div className="section-heading directory-head"><h2>Customer directory</h2>{presentation &&
+                <button className="button secondary" disabled={locked || !!busy} onClick={async()=>{
+                  setBusy("adding");setError("");
+                  try {
+                    const added=await api<{id:number}>("demo-customer",{data:{}});
+                    setQuery(code(added.id));setPage(1);setSelected(added.id);setDetailOpen(true);
+                    setMessage(code(added.id)+" added. Refresh the count in DataGhor.");
+                  } catch(e){setError(e instanceof Error ? e.message : "Could not add a customer.");}
+                  finally{setBusy(null);}
+                }}>Add demo customer</button>}<span>{directory ? number.format(directory.total) + (directory.total === 1 ? " result" : " results") : ""}</span></div>
               <div className="search-box"><Search size={18} aria-hidden /><input ref={searchField} aria-label="Search customers" value={query} placeholder="Search name, city, or customer ID" onChange={(event) => {
                 pendingFocus.current = null;
                 setQuery(event.currentTarget.value); setSelected(null); setPage(1);
@@ -234,8 +283,8 @@ export default function Storefront() {
               </div>
               {!directory ? <div className="empty"><p>Loading customers…</p></div> : !directory.customers.length ? <div className="empty"><Search size={20} /><p>No customers match this search.</p></div> :
                 <div className="table-scroller"><table><thead><tr><th>Customer</th><th className="city-column">City</th><th className="order-column">Orders</th><th>DataGhor</th></tr></thead>
-                  <tbody>{directory.customers.map((customer) => <tr key={customer.id} data-selected={detailOpen && customer.id === activeId}>
-                    <td><button className="customer-link" type="button" disabled={!!busy} onClick={(event) => chooseCustomer(customer.id, event.currentTarget)}>
+                  <tbody>{directory.customers.map((customer) => <tr key={customer.id} data-selected={!locked && detailOpen && customer.id === activeId}>
+                    <td><button className="customer-link" type="button" disabled={locked || !!busy} onClick={(event) => chooseCustomer(customer.id, event.currentTarget)}>
                       <span className={"avatar avatar-" + customer.id % 4}>{initials(customer.name)}</span>
                       <span><strong>{customer.name}</strong><small>{code(customer.id)}</small></span>
                     </button></td>
@@ -252,11 +301,11 @@ export default function Storefront() {
                     onClick={() => movePage(directory.page + 1)}><ChevronRight size={18} /></button></div>
               </footer>}
             </section>
-            {detailOpen && <CustomerPanel profile={activeProfile} loading={!!activeId && !activeProfile} busy={busy}
+            {!locked && detailOpen && <CustomerPanel profile={activeProfile} loading={!!activeId && !activeProfile} busy={busy}
               headingRef={detailHeading} action={customerAction} onClose={closeDetails} retry={(row) => void submitDisclosures(row.customer_id, row.id)} />}
           </div>
         </>}
-        {view === "privacy" && (privacy ? <PrivacyPanel privacy={privacy} busy={busy} lang={lang} setLang={setLang}
+        {!locked && view === "privacy" && (privacy ? <PrivacyPanel privacy={privacy} busy={busy} lang={lang} setLang={setLang}
           dashboard={connection?.dashboard}
           refresh={() => void act("refresh privacy", async () => {
             setPrivacy(await api<Privacy>("privacy?customer=" + privacy.customer.id));
@@ -275,7 +324,7 @@ export default function Storefront() {
             <p>Open privacy from a customer record to preview their consent settings.</p>
             <button type="button" className="button primary" onClick={() => show("customers")}>Browse customers</button>
           </section>)}
-        {view === "deliveries" && <section className="panel all-deliveries">
+        {!locked && view === "deliveries" && <section className="panel all-deliveries">
           <header className="section-heading"><h2>Courier attempts</h2></header>
           {deliveries ? <DeliveryLog data={deliveries} busy={!!busy} retry={(row) => void submitDisclosures(row.customer_id, row.id)} />
             : <div className="empty"><p>Loading delivery activity…</p></div>}

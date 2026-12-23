@@ -4,10 +4,11 @@ import type { ReactNode } from "react";
 
 import { Badge } from "./ui";
 
-export function StorefrontHeader({ children, dashboard, online }: {
+export function StorefrontHeader({ children, dashboard, online, frozen }: {
   children: ReactNode;
   dashboard?: string;
   online?: boolean;
+  frozen?: boolean;
 }) {
   return <header className="storefront-header">
     <div className="storefront-bar">
@@ -17,7 +18,7 @@ export function StorefrontHeader({ children, dashboard, online }: {
       <nav aria-label="Storefront">{children}</nav>
       <div className="connection">
         <Badge tone={online ? "good" : online === false ? "attention" : "neutral"}>
-          {online ? "DataGhor connected" : online === false ? "DataGhor offline" : "Checking connection"}
+          {frozen ? "API access paused" : online ? "DataGhor connected" : online === false ? "DataGhor disconnected" : "Checking connection"}
         </Badge>
         {dashboard && <a href={dashboard} target="_blank" rel="noreferrer" aria-label="DataGhor dashboard">
           <span>Dashboard</span><ArrowUpRight size={16} aria-hidden />

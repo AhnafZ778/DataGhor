@@ -5,15 +5,20 @@ import styles from "./journey.module.css";
 
 function subscribe() { return () => {}; }
 function pairedHost() {
-  return ["localhost", "127.0.0.1"].includes(location.hostname) && location.port === "13000";
+  return ["localhost", "127.0.0.1"].includes(location.hostname) && ["13000","14000","14001","14002","14003"].includes(location.port);
+}
+
+export function shopPort(port:string) {
+  const ports: Record<string, string> = { "14001": "3003", "14002": "3004", "14003": "3005" };
+  return ports[port] ?? "3002";
 }
 
 export function ShopLink({ reference, step }: {reference?:string|null; step?:string}) {
   const paired = useSyncExternalStore(subscribe, pairedHost, () => false);
-  const {demoEnabled} = useSession();
+  const {demoEnabled,pairing} = useSession();
   if (!paired || !demoEnabled) return null;
   const id = reference?.match(/^PM-(\d{4})$/)?.[1];
-  const href = "http://" + location.hostname + ":3001/demo" + (id ? "?customer=" + Number(id) + "&step=" + step : "");
+  const href = "http://" + location.hostname + (pairing ? ":"+shopPort(location.port)+"/demo" : ":3001/demo") + (id ? "?customer=" + Number(id) + "&step=" + step : "");
   return <a className={styles.return} href={href}>{id ? "Return to this customer" : "Open live walkthrough"} <ArrowUpRight size={16} aria-hidden/></a>;
 }
 

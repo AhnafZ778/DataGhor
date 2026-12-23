@@ -41,3 +41,23 @@
 
 .button:not(:disabled):hover { background: var(--track); }
 .button.primary:not(:disabled):hover { background: var(--accent-hover); }
+
+.picker { font-size:.92rem; overflow-wrap:anywhere; }
+.picker .heading { margin:0; }
+.picker .hint { margin:0; }
+.picker .primary { display:inline-flex; align-items:center; gap:7px; min-height:40px; }
+.picker .form { grid-template-columns:minmax(0,1fr); }
+.picker .form input { min-width:0; max-width:34rem; font-size:1rem; }
+.picker .form h3 {font-size:1.05rem;}
+.picker .form [role=alert] {color:var(--danger);}
+.picker .form [role=status] {color:var(--good);}
+.picker .form p svg {display:inline;vertical-align:middle;}
+.accounts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.accounts button { display:flex;gap:10px;align-items:center;text-align:left;background:var(--paper);color:var(--accent);border-radius:9px;min-height:54px;padding:10px;border:1px solid var(--border);cursor:pointer; }
+.accounts button:is(:hover,:focus-visible) {background:var(--accent-soft);border-color:var(--accent);}
+.accounts button > span { display:grid;gap:3px;flex:1;min-width:0; }
+.accounts small {color:var(--muted);font-size:.83rem;}
+@media(max-width:1020px){.accounts {grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:580px){.accounts {grid-template-columns:minmax(0,1fr);}}
+.picker .foot button span {white-space:nowrap;}
+.picker .foot button:has(span) {display:inline-block;}

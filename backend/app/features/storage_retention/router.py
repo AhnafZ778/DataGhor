@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,8 +12,10 @@ from app.core.auth import CurrentActor
 from app.core.config import settings
 from app.core.contracts import Actor, ConsentChange, Purpose, RecordRef, Role, Services
 from app.core.db import main_session
-from app.core.demo import COMPANY_ID, SUBJECT_ID
+from app.core.demo import COMPANY_ID, SUBJECT_ID, demo_actor
 from app.core.models import Subject
+from app.features.catalog_consent.models import Account
+from app.features.integration.models import SourceLink
 from app.features.integration.source import erasure_waiting
 from app.features.secure_access.access_keys import OperatorActor
 from app.features.storage_retention.models import (
@@ -125,6 +127,7 @@ class NoticeState(BaseModel):
 class ErasureStatus(BaseModel):
     id: UUID
     subject_hint: str
+    account_reference: str | None = None
     status: str
     requested_at: datetime
     approved_at: datetime | None
@@ -166,10 +169,12 @@ def show_record(record: LinkedRecord, job: SyncJob) -> RecordStatus:
     )
 
 
-def show_erasure(row: ErasureRequest, db: Session | None = None) -> ErasureStatus:
+def show_erasure(row: ErasureRequest, db: Session | None = None,
+                 account_reference: str | None = None) -> ErasureStatus:
     return ErasureStatus(
         id=row.id,
         subject_hint=subject_hint(row.subject_id),
+        account_reference=account_reference,
         status=row.status,
         requested_at=row.requested_at,
         approved_at=row.approved_at,
@@ -399,15 +404,48 @@ def erasures(actor: CurrentActor, main: Db, subject_id: UUID | None = None) -> l
         if not settings().demo_mode or company != COMPANY_ID:
             raise HTTPException(403, "Use your assigned partner notice.")
         query = query.where(ErasureRequest.subject_id == SUBJECT_ID)
+    def label(row: ErasureRequest, reference: str | None) -> str | None:
+        if actor.role != OFFICER:
+            return None
+        if not reference and settings().demo_mode and company == COMPANY_ID and row.subject_id == SUBJECT_ID:
+            return "Demo customer"
+        return reference
+
     result = [
-        show_erasure(row, main)
-        for row in main.scalars(query.order_by(ErasureRequest.requested_at.desc()).limit(100))
+        show_erasure(row, main, label(row, reference))
+        for row, reference in main.execute(
+            query.add_columns(SourceLink.reference).outerjoin(SourceLink, (
+                (SourceLink.subject_id == ErasureRequest.subject_id) & (SourceLink.company_id == company) &
+                (SourceLink.source == "padma-market") & SourceLink.reference.regexp_match("^PM-[0-9]{4}$")
+            )).order_by(ErasureRequest.requested_at.desc()).limit(100)
+        )
         if actor.role != Role.PARTNER_VENDOR
         or any(
             notice["demo"] and notice["partner_id"] == str(DEMO_PARTNER) for notice in row.notices
         )
     ]
     return result
+
+
+def create_erasure_request(main: Session, company: UUID, subject: Subject) -> ErasureStatus:
+    """Caller holds the subject lock and has verified ownership or demo eligibility."""
+    row = main.scalar(
+        select(ErasureRequest).where(
+            ErasureRequest.company_id == company,
+            ErasureRequest.subject_id == subject.id,
+            ErasureRequest.status != "refused",
+        )
+    )
+    if row is None:
+        if subject.erased_at or subject.erasure_requested_at:
+            raise HTTPException(409, "The account is no longer available for erasure.")
+        now = utcnow()
+        row = ErasureRequest(
+            id=uuid4(), company_id=company, subject_id=subject.id,
+            status="pending_review", requested_at=now, available_at=now, notices=[],
+        )
+        main.add(row)
+    return show_erasure(row)
 
 
 @router.post("/erasures", status_code=201)
@@ -419,29 +457,71 @@ def request_erasure(actor: CurrentActor, main: Db) -> ErasureStatus:
         subject = subject_for_update(main, company, actor.subject_id)
         if subject is None:
             raise HTTPException(404, "Subject not found.")
-        row = main.scalar(
-            select(ErasureRequest).where(
-                ErasureRequest.company_id == company,
-                ErasureRequest.subject_id == subject.id,
-                ErasureRequest.status != "refused",
-            )
+        return create_erasure_request(main, company, subject)
+
+
+class DemoAccount(BaseModel):
+    id: UUID
+    reference: str
+    name: str | None
+    status: str | None
+
+
+class DemoSelection(BaseModel, extra="forbid"):
+    reference: str = Field(pattern=r"^(PM-[0-9]{4}|Demo customer)$")
+
+
+def demo_operator(actor: Actor) -> UUID:
+    company = require(actor, DEVELOPER, OFFICER)
+    if not settings().demo_mode or company != COMPANY_ID or actor != demo_actor(actor.role):
+        raise HTTPException(403, "Use the local company demo to choose a sample account.")
+    return company
+
+
+def demo_accounts(company: UUID):
+    # Presentation sync creates synthetic subjects without login accounts.
+    registered = select(Account.id).where(Account.subject_id == Subject.id)
+    if not settings().pairing_secret:
+        # The original automatic walkthrough creates a reserved helper login per PM number.
+        helper_alias = Account.email.regexp_match(r"^helper-[a-z0-9_-]{12}-[0-9]{1,4}@example[.]test$")
+        registered = registered.where(~helper_alias)
+    return (
+        select(Subject.id, SourceLink.reference, Subject.display_name, ErasureRequest.status)
+        .outerjoin(SourceLink, (SourceLink.company_id == company) & (SourceLink.subject_id == Subject.id))
+        .outerjoin(ErasureRequest, (ErasureRequest.company_id == company) &
+                   (ErasureRequest.subject_id == Subject.id) & (ErasureRequest.status != "refused"))
+        .where(
+            Subject.company_id == company, Subject.erased_at.is_(None), ~registered.exists(),
+            ((Subject.id == SUBJECT_ID) & SourceLink.reference.is_(None)) |
+            ((SourceLink.source == "padma-market") & SourceLink.reference.regexp_match("^PM-[0-9]{4}$")),
         )
-        if row is None:
-            if subject.erased_at:
-                raise HTTPException(409, "This subject has already been erased.")
-            now = utcnow()
-            row = ErasureRequest(
-                id=uuid4(),
-                company_id=company,
-                subject_id=subject.id,
-                status="pending_review",
-                requested_at=now,
-                available_at=now,
-                notices=[],
-            )
-            main.add(row)
-        result = show_erasure(row)
-    return result
+    )
+
+
+@router.get("/demo-erasure-accounts")
+def erasure_accounts(actor: CurrentActor, main: Db, response: Response,
+                     q: str = Query("", max_length=120), page: int = Query(1, ge=1, le=2000)) -> list[DemoAccount]:
+    company = demo_operator(actor)
+    response.headers["Cache-Control"] = "no-store"
+    query = demo_accounts(company)
+    if term := q.strip():
+        query = query.where(Subject.display_name.icontains(term, autoescape=True) |
+                            SourceLink.reference.icontains(term, autoescape=True))
+    # Return one extra result to signal a next page without a second count query.
+    rows = main.execute(query.order_by(SourceLink.reference, Subject.id).offset((page - 1) * 6).limit(7))
+    return [DemoAccount(id=i, reference=ref or "Demo customer", name=name, status=status)
+            for i, ref, name, status in rows]
+
+
+@router.post("/demo-erasure-accounts/{subject_id}", status_code=201)
+def request_demo_erasure(subject_id: UUID, body: DemoSelection, actor: CurrentActor, main: Db) -> ErasureStatus:
+    company = demo_operator(actor)
+    with main.begin():
+        subject = subject_for_update(main, company, subject_id)
+        selected = main.execute(demo_accounts(company).where(Subject.id == subject_id)).one_or_none()
+        if not subject or not selected or (selected.reference or "Demo customer") != body.reference:
+            raise HTTPException(409, "This account is unavailable or has changed. Choose the account again.")
+        return create_erasure_request(main, company, subject)
 
 
 def find_request(

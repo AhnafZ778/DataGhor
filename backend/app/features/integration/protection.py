@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import select
 
 from app.core.access import Db, Registry, subject_for_actor, tenant
+from app.core.config import settings
 from app.core.contracts import Category, RecordRef, Role
 from app.features.catalog_consent.models import Finding
 from app.features.integration.models import SourceLink
@@ -34,6 +35,8 @@ class ProtectedInput(BaseModel):
 
 @router.put("/sources/{source}/customers/{subject_id}/protected-record", response_model=RecordStatus)
 def protect_source(source: Source, subject_id: UUID, data: ProtectedInput, actor: CompanyActor, db: Db, services: Registry):
+    if settings().pairing_secret:
+        raise HTTPException(403, "Select customers and fields on the DataGhor overview.")
     company = tenant(actor, Role.COMPANY_DEVELOPER)
     with db.begin():
         subject = subject_for_actor(db, company, subject_id, lock=True)

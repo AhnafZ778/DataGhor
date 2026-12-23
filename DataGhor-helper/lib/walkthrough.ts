@@ -1,5 +1,5 @@
 import { database, type Delivery } from "./db";
-import { dashboard, deliveryNotice, isConnected, middlewareReadiness, observeCustomer, type Observation, type TraceEvent } from "./dataghor";
+import { dashboard, deliveryNotice, isConnected, manual, middlewareReadiness, observeCustomer, staffState, type Observation, type StaffState, type TraceEvent } from "./dataghor";
 
 function courierEvent(delivery: Delivery): TraceEvent[] {
   return delivery.confirmed_at ? [{
@@ -20,6 +20,8 @@ export type Walkthrough = {
   last_delivery: Delivery | null;
   courier_events: TraceEvent[];
   middleware: Observation | null;
+  staff_state?: StaffState | null;
+  managedSync?: boolean;
   online: boolean;
   error: string | null;
 };
@@ -27,9 +29,13 @@ export type Walkthrough = {
 export async function freshCustomer(except: number | null = null) {
   const db = await database();
   return (await db.query<{ id: number }>(`
-    SELECT id FROM customers WHERE subject_id IS NULL AND erased_at IS NULL AND id IS DISTINCT FROM $1
-    ORDER BY id DESC LIMIT 1
-  `, [except])).rows[0]?.id ?? null;
+    SELECT id FROM customers WHERE erased_at IS NULL AND id IS DISTINCT FROM $1
+    ORDER BY CASE
+      WHEN $2::boolean AND record_id IS NOT NULL AND sync_status='synced' THEN 0
+      WHEN $2 AND record_id IS NOT NULL THEN 1
+      WHEN subject_id IS NULL THEN 2
+      ELSE 3 END, id DESC LIMIT 1
+  `, [except, manual])).rows[0]?.id ?? null;
 }
 
 export async function walkthroughReadiness() {
@@ -68,7 +74,11 @@ export async function walkthrough(id: number): Promise<Walkthrough | null> {
   const notice = await deliveryNotice().catch(() => null);
   const last_delivery = deliveries[0] ?? null;
   const courier_events = deliveries.flatMap(courierEvent);
-  if (!customer.subject_id) return { customer, dashboard, notice, last_delivery, courier_events, middleware: null, online: await isConnected(), error: null };
+  if (!customer.subject_id) {
+    const staff_state = manual ? await staffState().catch(() => null) : null;
+    return { managedSync: manual, customer, dashboard, notice, last_delivery, courier_events, middleware: null, staff_state,
+      online: manual ? !!staff_state?.store_generation : await isConnected(), error: null };
+  }
   try {
     const middleware = await observeCustomer(customer.subject_id, record_id);
     const allowed = middleware.delivery_decisions?.find((decision) => decision.allowed);
@@ -78,7 +88,7 @@ export async function walkthrough(id: number): Promise<Walkthrough | null> {
       `, [id, allowed.request_id, allowed.disclosure_id])).rows[0];
       if (confirmed) courier_events.push(...courierEvent(confirmed));
     }
-    return { customer, dashboard, notice, last_delivery, courier_events, middleware, online: true, error: null };
+    return { managedSync: manual, customer, dashboard, notice, last_delivery, courier_events, middleware, online: true, error: null };
   } catch (error) {
     return {
       customer, dashboard, notice, last_delivery, courier_events, middleware: null, online: false,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { database, type Customer, type Delivery } from "./db";
+import { customerById, database, sourceKind, type Customer, type Delivery } from "./db";
+import { syncSelection } from "./selection";
 import { digest, openSession, sealSession } from "./security";
 
 const origin = process.env.DATAGHOR_API_ORIGIN || "http://api:8000";
@@ -9,6 +10,8 @@ const partner = process.env.DATAGHOR_PARTNER_ID;
 const sessionCookie = (process.env.DATAGHOR_SESSION_NAMESPACE || "dataghor") + "_session=";
 const source = process.env.DATAGHOR_SOURCE || "padma-market";
 const sourcePath = "/integration/sources/" + source;
+// Hosted discovery reads the view metadata and active IDs over separate TLS connections.
+const hostedSource = sourceKind === "prisma";
 export const dashboard = process.env.DATAGHOR_DASHBOARD_ORIGIN || "http://localhost:13000";
 export const entitlement = process.env.HELPER_ENTITLEMENT_LABEL || "Sandbox account";
 
@@ -16,32 +19,105 @@ export class IntegrationError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+export const manual = !!process.env.DATAGHOR_PAIRING_SECRET;
+const configured = {
+  company: process.env.DATAGHOR_COMPANY_KEY, courier: process.env.DATAGHOR_COURIER_KEY,
+  sms: process.env.DATAGHOR_SMS_KEY, staff: process.env.DATAGHOR_EXPORT_KEY,
+};
+
+type Credentials = Record<keyof typeof configured, string>;
+type Installation = { sealed_keys: string; customer_id: number };
+
+async function installation() {
+  const db = await database();
+  const row = (await db.query<Installation>("SELECT * FROM padma_connection WHERE singleton")).rows[0];
+  if (!row) return null;
+  // Zero is reserved for the server installation and cannot be a customer identity.
+  return { ...row, keys: JSON.parse(openSession(0, row.sealed_keys)) as Credentials };
+}
+
+export async function connectStore(key: string, id: number) {
+  if (!manual) throw new IntegrationError(404, "Presentation mode is off.");
+  const customer = await customerById(id);
+  if (!customer) throw new IntegrationError(404, "Select an active demo customer.");
+  if (!/^dg_connect_[A-Za-z0-9_-]{43}$/.test(key)) {
+    throw new IntegrationError(422, "Paste a one-time connection key from DataGhor Overview.");
+  }
+  const result = await fetch(origin + "/api/v1/integration/padma/exchange", {
+    method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(hostedSource ? 60000 : 15000),
+    headers: { "Content-Type":"application/json", "X-Padma-Installation": process.env.DATAGHOR_PAIRING_SECRET! },
+    body: JSON.stringify({ key, reference: "PM-" + String(id).padStart(4, "0") }),
+  }).catch(() => { throw new IntegrationError(503, "Connection interrupted. Check DataGhor Overview before trying again."); });
+  const body = await result.json().catch(() => ({}));
+  if (!result.ok || !body.credentials) throw new IntegrationError(result.ok ? 502 : result.status,
+    typeof body.detail === "string" ? body.detail : "Check the latest connection status in DataGhor.");
+  const db = await database();
+  await db.query(`INSERT INTO padma_connection (sealed_keys, customer_id) VALUES ($1, $2)
+    ON CONFLICT (singleton) DO UPDATE SET sealed_keys=excluded.sealed_keys,customer_id=excluded.customer_id`, [sealSession(0, JSON.stringify(body.credentials)), id]);
+  return { findings: body.findings };
+}
+
+export async function disconnectStore(connectionId: unknown, cookies: string) {
+  const session = cookies.split(";").map(item => item.trim()).find(item => item.startsWith(sessionCookie));
+  if (!session) throw new IntegrationError(401, "Sign in to DataGhor as company admin in this browser, then try again.");
+  // Bind the admin's action to the installation shown when they clicked.
+  const { store_generation: generation } = await staffState();
+  const row = await installation();
+  if (!generation || !row || connectionId !== digest("connection", row.sealed_keys)) {
+    throw new IntegrationError(409, "The connection changed. Refresh before disconnecting.");
+  }
+  await upstream("/integration/padma/" + generation, { method: "DELETE", cookie: session });
+  const db = await database();
+  await db.query("DELETE FROM padma_connection WHERE singleton AND sealed_keys=$1", [row.sealed_keys]);
+  return { state: "disconnected" };
+}
+
+export async function pairingStatus() {
+  const row = await installation();
+  if (!row) return { state:"disconnected" };
+  const connectionId = digest("connection", row.sealed_keys);
+  try {
+    const focus = await read<{run:string|null;reference:string|null;scope:string;paused:boolean}>(
+      "/integration/padma/sync/focus",{company:true});
+    if (!focus.run || !focus.reference) return {state:"connected",connectionId,scope:focus.scope,paused:focus.paused};
+    const id = Number(focus.reference.slice(3));
+    const customer = await customerById(id);
+    const db = await database();
+    const linked = await db.query("SELECT 1 FROM customers WHERE id=$1 AND sync_run=$2",[id,focus.run]);
+    const record = customer && linked.rowCount ? await syncState(customer) : null;
+    return { state:"connected", connectionId, id, scope:focus.scope, paused:focus.paused, erased:!customer, record };
+  } catch (error) {
+    if (error instanceof IntegrationError && error.status === 423) return {state:"frozen"};
+    return { state:error instanceof IntegrationError && [401,403].includes(error.status) ? "revoked" : "unavailable" };
+  }
+}
+
 type Options = { method?: string; data?: object | FormData; cookie?: string; company?: boolean; staff?: boolean; courier?: boolean; sms?: boolean };
 
 async function upstream(path: string, options: Options = {}) {
   const headers = new Headers();
+  if (manual && path.startsWith("/integration/padma/sync/preview/")) {
+    headers.set("X-Padma-Installation",process.env.DATAGHOR_PAIRING_SECRET!);
+  }
   if (options.cookie) headers.set("Cookie", options.cookie);
-  if (options.courier || options.sms) {
-    const key = options.sms ? process.env.DATAGHOR_SMS_KEY : process.env.DATAGHOR_COURIER_KEY;
-    if (!key) throw new IntegrationError(503, "Run the demo setup to issue the required partner key.");
+  const mode = options.sms ? "sms" : options.courier ? "courier" : options.staff ? "staff" : options.company ? "company" : null;
+  if (mode) {
+    const key = manual ? (await installation())?.keys[mode] : configured[mode];
+    if (!key) throw new IntegrationError(403, "Connect Padma Market from the Customers page first.");
     headers.set("Authorization", "Bearer " + key);
-  } else if (options.staff) {
-    const key = process.env.DATAGHOR_EXPORT_KEY;
-    if (!key) throw new IntegrationError(503, "Run the demo setup to issue a staff export key.");
-    headers.set("Authorization", "Bearer " + key);
-  } else if (options.company) {
-    const key = process.env.DATAGHOR_COMPANY_KEY;
-    if (!key) throw new IntegrationError(503, "The helper has no DataGhor company key.");
-    headers.set("Authorization", "Bearer " + key);
+  } else if (manual && path !== "/health") {
+    // Customer and partner sessions may outlive the application. Check the installation too.
+    await middlewareReadiness();
   }
   const form = options.data instanceof FormData;
   if (options.data && !form) headers.set("Content-Type", "application/json");
+  const readsSource = hostedSource && (path === "/integration/padma/sync/work" || path === "/integration/padma/sync/batch");
   let response: Response;
   try {
     response = await fetch(origin + "/api/v1" + path, {
       method: options.method ?? "GET", headers,
       body: form ? options.data as FormData : options.data ? JSON.stringify(options.data) : undefined,
-      signal: AbortSignal.timeout(7500), cache: "no-store", redirect: "error",
+      signal: AbortSignal.timeout(readsSource ? 30000 : 7500), cache: "no-store", redirect: "error",
     });
   } catch {
     throw new IntegrationError(503, "DataGhor is temporarily unreachable.");
@@ -79,6 +155,14 @@ async function assertDemo() {
 }
 
 export async function linkCustomer(id: number) {
+  if (manual) {
+    const customer = await customerById(id);
+    if (!customer?.subject_id) throw new IntegrationError(409, "Select this customer in DataGhor and start synchronization first.");
+    const verified = await upstream("/integration/padma/sync/preview/"+id, {company:true,method:"POST"});
+    const actor = await verified.json();
+    if (actor.subject_id !== customer.subject_id) throw new IntegrationError(409,"The store reference changed. Refresh this customer.");
+    return {subject:customer.subject_id,cookie:upstreamCookie(verified)};
+  }
   const db = await database();
   const cx = await db.connect();
   try {
@@ -180,6 +264,11 @@ export async function syncState(customer: Customer) {
 }
 
 export async function protect(customer: Customer) {
+  if (manual) {
+    const record = await syncState(customer);
+    if (!record) throw new IntegrationError(409,"No linked record yet. Check the selection in DataGhor. If this customer is selected, wait for sync to finish.");
+    return record;
+  }
   const { subject } = await linkCustomer(customer.id);
   const db = await database();
   const current = (await db.query<Customer & { protection_revision: number }>(
@@ -375,7 +464,22 @@ export type DeliveryDecision = {
   } | null;
 };
 
-export type Observation = {
+export type StaffResult = {
+  request_id: string; reason: string; allowed: boolean; count: number; policy: string; fields: string[]; mask_name: boolean;
+  bulk_attempt?: number; bulk_limit?: number; staff_key_paused?: boolean; staff_key_revoked?: boolean; email_queued?: boolean;
+};
+
+export type StaffState = {
+  last_bulk_block?: StaffResult | null;
+  store_generation?: string | null;
+  staff_access?: "active" | "paused" | "revoked" | null;
+};
+
+export function staffState() {
+  return read<StaffState>("/integration/walkthrough-staff", {company:true});
+}
+
+export type Observation = StaffState & {
   subject: string;
   account: "active" | "frozen" | "erased";
   backup: { version: number; status: string; tokenized: boolean } | null;
@@ -399,11 +503,13 @@ export function middlewareReadiness() {
   return read<{ worker: boolean; source_scan: boolean }>("/integration/walkthrough-readiness", { company: true });
 }
 
-export async function isConnected() {
+export async function isConnected(reportPause = false) {
   try {
+    if (manual) return !!(await middlewareReadiness());
     const health = await read<Record<string, string>>("/health");
     return Object.values(health).every((state) => state === "available");
-  } catch {
+  } catch (error) {
+    if (reportPause && error instanceof IntegrationError && error.status === 423) throw error;
     return false;
   }
 }
@@ -511,28 +617,36 @@ let sourceCursor: string | null = null;
 let protectionCursor = 0;
 
 export async function reconcile() {
+  if (manual && !(await isConnected())) return;
   const db = await database();
   const lock = await db.connect();
   try {
     if (!(await lock.query<{ acquired: boolean }>("SELECT pg_try_advisory_lock(4713002) AS acquired")).rows[0].acquired) return;
-    const saved = await db.query<{ id: number; subject_id: string; address: string | null }>(
-      "SELECT id,subject_id,address FROM customers WHERE subject_id IS NOT NULL AND source_linked_at IS NULL AND erased_at IS NULL ORDER BY id LIMIT 30",
-    );
-    for (const customer of saved.rows) {
-      await registerSource(customer.id, customer.subject_id, customer.address).then(() => db.query(
-        "UPDATE customers SET source_linked_at=now() WHERE id=$1", [customer.id],
-      )).catch(() => {});
-    }
-    const changed = await db.query<Customer>(
-      `SELECT * FROM customers WHERE erased_at IS NULL AND record_id IS NOT NULL
-        AND (sync_stage='protected' OR (sync_stage='policy_protected' AND protection_synced < protection_revision)) AND id > $1 ORDER BY id LIMIT 20`, [protectionCursor],
-    );
-    protectionCursor = changed.rows.at(-1)?.id ?? 0;
-    for (const row of changed.rows) {
-      try {
-        await protect(row);
-      } catch {
-        // A source change remains pending until the middleware confirms it.
+    if (manual) {
+      // Enrollment failures must not prevent correction, erasure or existing delivery jobs.
+      await syncSelection(<T>(route:string,data:object)=>read<T>("/integration/padma/sync"+route,{
+        company:true,method:"POST",data,
+      })).catch(()=>console.warn("Store synchronization will retry."));
+    } else {
+      const saved = await db.query<{ id: number; subject_id: string; address: string | null }>(
+        "SELECT id,subject_id,address FROM customers WHERE subject_id IS NOT NULL AND source_linked_at IS NULL AND erased_at IS NULL ORDER BY id LIMIT 30",
+      );
+      for (const customer of saved.rows) {
+        await registerSource(customer.id, customer.subject_id, customer.address).then(() => db.query(
+          "UPDATE customers SET source_linked_at=now() WHERE id=$1", [customer.id],
+        )).catch(() => {});
+      }
+      const changed = await db.query<Customer>(
+        `SELECT * FROM customers WHERE erased_at IS NULL AND record_id IS NOT NULL
+          AND (sync_stage='protected' OR (sync_stage='policy_protected' AND protection_synced < protection_revision)) AND id > $1 ORDER BY id LIMIT 20`, [protectionCursor],
+      );
+      protectionCursor = changed.rows.at(-1)?.id ?? 0;
+      for (const row of changed.rows) {
+        try {
+          await protect(row);
+        } catch {
+          // A source change remains pending until the middleware confirms it.
+        }
       }
     }
     const after = sourceCursor ? "?after=" + sourceCursor : "";
@@ -553,7 +667,7 @@ export async function reconcile() {
       await applyCourier(notice, cookie).catch(() => { failedRecipients.add(notice.customer_reference); });
     }
     const records = await db.query<Customer>(
-      "SELECT * FROM customers WHERE erased_at IS NULL AND record_id IS NOT NULL ORDER BY sync_checked_at NULLS FIRST,id LIMIT 20",
+      "SELECT * FROM customers WHERE erased_at IS NULL AND record_id IS NOT NULL ORDER BY (sync_status IS DISTINCT FROM 'synced') DESC, sync_checked_at NULLS FIRST,id LIMIT 20",
     );
     for (const customer of records.rows) {
       await syncState(customer).catch(() => {});

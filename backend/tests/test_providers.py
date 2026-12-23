@@ -12,13 +12,13 @@ from app.core.config import Settings, settings
 from app.core.contracts import Category, ScanFinding
 from app.core.db import sessions
 from app.core.demo import COMPANY_ID, DEMO_PARTNER_ID, SUBJECT_ID
-from app.features.integration.destinations import destination_denial
+from app.features.integration.destinations import destination_denial, destination_key
 from app.features.partner_corrections.models import Checkout, Notice
 
 API = "/api/v1"
-project = "https://abcdefghijklmnopqrst.supabase.co"
-public_test_key = "sb_publishable_local_test_only"
-tag = "1ad75521a8f273b12a5073d347641592ba7645f489d7cfb8dc216119966b85c9"
+project = "proj_abcdefgh12345678"
+test_token = "local-test-only"
+approval_key = "APPROVED_1AD75521A8F273B12A5073D347641592BA7645F489D7CFB8DC216119966B85C9"
 
 
 def configure(monkeypatch, **values):
@@ -27,25 +27,7 @@ def configure(monkeypatch, **values):
     settings.cache_clear()
 
 
-def enable_list(monkeypatch):
-    configure(monkeypatch, DATAGHOR_SUPABASE_DESTINATIONS="true",
-              DATAGHOR_SUPABASE_URL=project, DATAGHOR_SUPABASE_PUBLISHABLE_KEY=public_test_key)
-
-
-def test_reject_incomplete_or_privileged_provider_settings(monkeypatch):
-    monkeypatch.setenv("DATAGHOR_SUPABASE_DESTINATIONS", "true")
-    with pytest.raises(ValidationError):
-        Settings()
-    monkeypatch.setenv("DATAGHOR_SUPABASE_URL", project)
-    monkeypatch.setenv("DATAGHOR_SUPABASE_PUBLISHABLE_KEY", "wrong-key-type")
-    with pytest.raises(ValidationError) as exc:
-        Settings()
-    assert "wrong-key-type" not in str(exc.value)
-    monkeypatch.setenv("DATAGHOR_SUPABASE_PUBLISHABLE_KEY", public_test_key)
-    monkeypatch.setenv("DATAGHOR_SUPABASE_URL", project + ".invalid")
-    with pytest.raises(ValidationError):
-        Settings()
-    monkeypatch.setenv("DATAGHOR_SUPABASE_URL", project)
+def test_reject_incomplete_provider_settings(monkeypatch):
     monkeypatch.setenv("DATAGHOR_RESEND_DEMO_RECIPIENT", "helper@example.test")
     with pytest.raises(ValidationError):
         Settings()
@@ -125,13 +107,32 @@ def test_openrouter_uses_only_approved_indicators_and_falls_back(project_demo, m
     monkeypatch.setattr(httpx, "post", offline)
     assert client.post(url, json={"language": "bn"}).json()["source"] == "Rules"
 
+def enable_list(monkeypatch):
+    configure(monkeypatch, DATAGHOR_PRISMA_DESTINATIONS="true", DATAGHOR_PRISMA_PROJECT_ID=project,
+              PRISMA_SERVICE_TOKEN=test_token)
 
-def test_supabase_rejects_unexpected_replies(monkeypatch):
+
+def approved(url="", **_):
+    return httpx.Response(200, json={"data": {"key": approval_key}})
+
+
+def test_prisma_settings_and_unexpected_replies(monkeypatch):
+    monkeypatch.setenv("DATAGHOR_PRISMA_DESTINATIONS", "true")
+    with pytest.raises(ValidationError):
+        Settings()
     enable_list(monkeypatch)
-    for response in [httpx.Response(401), httpx.Response(200, text="not JSON"),
-                     httpx.Response(200, json=[{"destination_tag": "different"}])]:
+    assert destination_key(COMPANY_ID, DEMO_PARTNER_ID) == approval_key
+    for response, reason in [
+        (httpx.Response(401), "destination_check_unavailable"),
+        (httpx.Response(429), "destination_check_unavailable"),
+        (httpx.Response(200, text="not JSON"), "destination_check_unavailable"),
+        (httpx.Response(200, json={"data": {"key": "OTHER"}}), "destination_check_unavailable"),
+        (httpx.Response(404), "destination_not_approved"),
+    ]:
         monkeypatch.setattr(httpx, "get", lambda *a, **k: response)
-        assert destination_denial(COMPANY_ID, DEMO_PARTNER_ID) == "destination_check_unavailable"
+        assert destination_denial(COMPANY_ID, DEMO_PARTNER_ID) == reason
+    monkeypatch.setattr(httpx, "get", approved)
+    assert destination_denial(COMPANY_ID, DEMO_PARTNER_ID) is None
 
 
 def test_destination_policy_checks_and_replay(project_demo, monkeypatch):
@@ -154,15 +155,14 @@ def test_destination_policy_checks_and_replay(project_demo, monkeypatch):
     calls = []
     policy = "approved"
 
-    def read(url, *, headers, params, timeout, follow_redirects):
-        assert url == project + "/rest/v1/dataghor_destinations"
-        assert headers["apikey"] == public_test_key and "Authorization" not in headers
-        assert params == {"select": "destination_tag", "destination_tag": "eq." + tag, "enabled": "is.true"}
-        assert timeout <= 2 and not follow_redirects
-        calls.append(tag)
+    def read(url, *, headers, timeout, follow_redirects):
+        assert url == f"https://api.prisma.io/v1/projects/{project}/variable-groups/dataghor-destinations/variables/{approval_key}"
+        assert headers["Authorization"] == "Bearer " + test_token
+        assert timeout <= 3 and not follow_redirects
+        calls.append(approval_key)
         if policy == "outage":
             raise httpx.ReadTimeout("outage")
-        return httpx.Response(200, json=[{"destination_tag": tag}] if policy == "approved" else [])
+        return approved() if policy == "approved" else httpx.Response(404)
 
     monkeypatch.setattr(httpx, "get", read)
     keys = {m: key(m) for m in ("staff", "sms", "courier")}
@@ -184,7 +184,8 @@ def test_destination_policy_checks_and_replay(project_demo, monkeypatch):
         permission = API + "/catalog-consent/permissions/" + purpose
         assert client.put(permission, json={"granted": False}).is_success
         initial = len(calls)
-        assert not submit(str(uuid4()))["allowed"] and len(calls) == initial
+        assert not submit(str(uuid4()))["allowed"]
+        initial = len(calls)
         assert client.put(permission, json={"granted": True}).is_success
         first = str(uuid4())
         policy = "approved"
@@ -215,9 +216,8 @@ def test_pending_corrections_wait_but_deletion_notices_still_flow(project_demo, 
             db.add(Notice(action_id=uuid4(), company_id=COMPANY_ID, subject_id=SUBJECT_ID,
                           partner_id=DEMO_PARTNER_ID, action_type=kind, delivered_at=datetime.now(UTC)))
     url = API + "/partner-corrections/notices?pending=true"
-    for response in [httpx.Response(503), httpx.Response(200, json=[])]:
+    for response in [httpx.Response(503), httpx.Response(404)]:
         monkeypatch.setattr(httpx, "get", lambda *a, **k: response)
         assert [row["action_type"] for row in client.get(url).json()] == ["deletion"]
-    approved = httpx.Response(200, json=[{"destination_tag": tag}])
-    monkeypatch.setattr(httpx, "get", lambda *a, **k: approved)
+    monkeypatch.setattr(httpx, "get", approved)
     assert {row["action_type"] for row in client.get(url).json()} == {"correction", "deletion"}

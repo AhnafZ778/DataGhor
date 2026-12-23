@@ -111,7 +111,10 @@ def can_use_account(token: str | None) -> bool:
 
 @router.get("/mode")
 def session_mode() -> dict:
-    return {"demo": settings().demo_mode}
+    config = settings()
+    if config.demo_mode and config.pairing_secret:
+        return {"demo": True, "pairing": True}
+    return {"demo": config.demo_mode}
 
 
 @router.get("")

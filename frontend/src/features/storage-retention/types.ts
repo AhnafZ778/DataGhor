@@ -11,6 +11,7 @@ export type Receipt = {
 export type ChainCheck = { anchored_through?: number; valid: boolean; checked: number; broken_at: number | null };
 export type Notice = { name: string; demo: boolean; acknowledged: boolean };
 export type Erasure = {
+  account_reference?: string | null;
   id: string; subject_hint: string; status: string; requested_at: string; approved_at: string | null;
   completed_at: string | null; hold_reference?: string | null; hold_review_on?: string | null; source_pending?: boolean; failure: string | null; notices: Notice[];
 };

@@ -1,5 +1,6 @@
 import re
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,6 +25,7 @@ class Settings(BaseSettings):
     receipt_key: SecretStr | None = None
     vault_key: SecretStr | None = None
     secure_cookies: bool = True
+    pairing_secret: SecretStr | None = None
     scan_connections: dict[str, ScanConnection] = Field(default_factory=dict)
     public_origin: str = "http://localhost:3000"
     stripe_secret_key: SecretStr | None = Field(None, validation_alias=AliasChoices("STRIPE_SECRET_KEY"))
@@ -36,9 +38,14 @@ class Settings(BaseSettings):
     resend_api_key: SecretStr | None = Field(None, validation_alias="RESEND_API_KEY")
     resend_from: str | None = None
     resend_demo_recipient: str | None = None
-    supabase_url: str | None = None
-    supabase_publishable_key: SecretStr | None = None
-    supabase_destinations: bool = False
+    alert_channel: Literal["disabled", "local", "resend"] = "disabled"
+    demo_inbox_port: int | None = Field(None, ge=1, le=65535)
+    alert_resend_key: SecretStr | None = None
+    alert_from: str | None = None
+    alert_to: str | None = None
+    prisma_service_token: SecretStr | None = Field(None, validation_alias=AliasChoices("PRISMA_SERVICE_TOKEN"))
+    prisma_project_id: str | None = None
+    prisma_destinations: bool = False
     smtp_host: str | None = None
     smtp_port: int = 465
     smtp_from: str | None = None
@@ -47,6 +54,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def check_providers(self):
+        for address in (self.alert_from, self.alert_to):
+            if address and not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", address):
+                raise ValueError("Use a single plain email address for staff alerts.")
         if self.resend_api_key or self.resend_from or self.resend_demo_recipient:
             if not self.resend_api_key or not self.resend_from:
                 raise ValueError("Resend requires both a key and a sender.")
@@ -55,12 +65,11 @@ class Settings(BaseSettings):
                     raise ValueError("Use a single plain email address for Resend.")
             if self.resend_demo_recipient and self.resend_demo_recipient.lower().endswith(".test"):
                 raise ValueError("Helper test accounts must use local verification.")
-        if self.supabase_destinations:
-            if not re.fullmatch(r"https://[a-z0-9]{20}\.supabase\.co/?", self.supabase_url or ""):
-                raise ValueError("Use the HTTPS Supabase project URL.")
-            key = self.supabase_publishable_key
-            if not key or not re.fullmatch(r"sb_publishable_[A-Za-z0-9_-]+", key.get_secret_value()):
-                raise ValueError("Use a Supabase publishable key for the destination list.")
+        if self.prisma_destinations:
+            if not re.fullmatch(r"proj_[a-z0-9]{8,64}", self.prisma_project_id or ""):
+                raise ValueError("Use the Prisma project ID, starting with proj_.")
+            if not self.prisma_service_token:
+                raise ValueError("The destination list needs a Prisma service token.")
         return self
 
     @model_validator(mode="after")

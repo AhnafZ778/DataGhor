@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-export const previewCookie = "padma_helper_customer";
+export const previewCookie = process.env.DATAGHOR_PAIRING_SECRET ? "padma_present_customer" : "padma_helper_customer";
 export const previewSeconds = 3600;
 
 function secret() {

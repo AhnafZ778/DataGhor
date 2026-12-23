@@ -34,6 +34,8 @@ async function snapshot(role: Actor["role"]): Promise<Snapshot> {
 }
 
 function StorageSession({ actor }: { actor: Actor }) {
+  const {demoEnabled} = useSession();
+  const chooser = demoEnabled && actor.demo && (actor.role==="company_developer" || actor.role==="compliance_officer");
   const [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
   const [refreshError, setRefreshError] = useState("");
@@ -92,6 +94,8 @@ function StorageSession({ actor }: { actor: Actor }) {
       {!data && !error && !refreshError && <p role="status">Loading storage activity…</p>}
       {data && (
         <>
+          {(chooser || actor.role === "compliance_officer" || actor.role === "customer" || actor.role === "partner_vendor") &&
+            <ErasurePanel chooser={chooser} items={data.erasures} archive={data.archive} role={actor.role} busy={busy} run={run} />}
           {(actor.role === "company_developer" || actor.role === "compliance_officer") &&
             <RecordPanel records={data.records} subjects={data.subjects} busy={busy} run={run} />}
           {actor.role === "compliance_officer" && <section className={styles.panel} aria-labelledby="receipts-title">
@@ -108,8 +112,6 @@ function StorageSession({ actor }: { actor: Actor }) {
               </li>)}
             </ul>
           </section>}
-          {actor.role !== "company_developer" && actor.role !== "system_admin" &&
-            <ErasurePanel items={data.erasures} archive={data.archive} role={actor.role} busy={busy} run={run} />}
           {actor.role === "compliance_officer" && <ProcessingRegister />}
           {actor.role === "system_admin" && <p className="alert">Choose an officer, customer or developer role to use this workspace.</p>}
         </>

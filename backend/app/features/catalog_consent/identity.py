@@ -22,6 +22,8 @@ from app.core.demo import COMPANY_ID
 from app.core.models import Company, Subject
 from app.features.catalog_consent.models import Account, CompanyApplication
 from app.features.catalog_consent.otp import send_code
+from app.features.integration.models import StoreConnection
+from app.features.secure_access.models import ApiKey
 from app.features.storage_retention.services import seal_payload
 
 router = APIRouter(prefix="/session", tags=["Registration and sign-in"])
@@ -83,6 +85,17 @@ def otp_digest(challenge: UUID, code: str) -> str:
     return hmac.digest(secret.get_secret_value().encode(), f"{challenge}:{code}".encode(), "sha256").hex()
 
 
+def require_customer_enrollment(db: Db, company_id: UUID) -> None:
+    """Serialize new Padma profiles with disconnects, including re-enrollment after erasure."""
+    if not settings().pairing_secret or company_id != COMPANY_ID:
+        return
+    store = db.get(StoreConnection, company_id, with_for_update=True)
+    ref = store.key_ids.get("company") if store else None
+    key = db.get(ApiKey, UUID(ref), with_for_update=True) if ref else None
+    if not key or key.company_id != company_id or key.revoked_at or key.paused_case_id:
+        raise HTTPException(403, "Connect Padma Market to DataGhor before adding a customer.")
+
+
 @router.post("/register", status_code=201)
 def register(body: Registration, db: Db) -> dict:
     account_id = uuid4()
@@ -106,6 +119,7 @@ def register(body: Registration, db: Db) -> dict:
     try:
         with db.begin():
             if subject_id:
+                require_customer_enrollment(db, company_id)
                 db.add(Subject(id=subject_id, company_id=company_id, display_name=body.name))
                 db.flush()
             else:
@@ -185,6 +199,7 @@ def verify_login(body: Confirm, response: Response, db: Db) -> SessionInfo:
                     if subject.erased_at is not None:
                         if not settings().demo_mode:
                             raise HTTPException(401, "This customer account is unavailable.")
+                        require_customer_enrollment(db, subject.company_id)
                         fresh_subject = Subject(id=uuid4(), company_id=subject.company_id, display_name="Customer")
                         db.add(fresh_subject)
                         db.flush()

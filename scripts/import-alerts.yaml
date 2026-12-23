@@ -1,0 +1,23 @@
+# Only the demo inbox is published. SMTP stays on this project's Docker network.
+services:
+  mailpit:
+    image: axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    environment:
+      MP_MAX_MESSAGES: 50
+      MP_DATABASE: /data/alerts.db
+    volumes:
+      - alert-mail:/data
+    ports:
+      - "127.0.0.1:${DATAGHOR_DEMO_INBOX_PORT}:8025"
+  api:
+    environment:
+      DATAGHOR_ALERT_CHANNEL: ${DATAGHOR_ALERT_CHANNEL:-local}
+      DATAGHOR_DEMO_INBOX_PORT: ${DATAGHOR_DEMO_INBOX_PORT}
+  worker:
+    environment:
+      DATAGHOR_ALERT_CHANNEL: ${DATAGHOR_ALERT_CHANNEL:-local}
+      DATAGHOR_ALERT_RESEND_KEY: ${DATAGHOR_ALERT_RESEND_KEY:-}
+      DATAGHOR_ALERT_FROM: ${DATAGHOR_ALERT_FROM:-}
+      DATAGHOR_ALERT_TO: ${DATAGHOR_ALERT_TO:-}
+volumes:
+  alert-mail:

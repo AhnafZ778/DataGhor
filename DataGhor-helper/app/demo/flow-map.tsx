@@ -20,7 +20,8 @@ function Wire({state, label}: {state: "done"|"idle"|"stop"|"checking"; label:str
   </div>;
 }
 
-export function FlowMap({chapter,scene,state,staff,act,select,busy,pending,locked,offline,unverified,review}: Context & Actions & {
+export function FlowMap({chapter,scene,state,staff,act,select,busy,pending,locked,offline,unverified,review,simple}: Context & Actions & {
+  simple?: boolean;
   scene:Scene; busy:boolean; pending?:Command; locked:boolean; offline:boolean; unverified?:string; review:string|null;
 }) {
   const [replay, setReplay] = useState(0);
@@ -37,6 +38,8 @@ export function FlowMap({chapter,scene,state,staff,act,select,busy,pending,locke
   const finish = success ? "done" : blocked ? "stop" : "idle";
   const record = state.middleware?.requests.find(r=>r.kind===chapter);
   const identifier = chapter==="delivery" ? state.last_delivery?.id : chapter==="staff" ? staff?.request_id : record?.id;
+  const liveStaff = state.middleware ?? state.staff_state;
+  const blocks = liveStaff?.staff_access ? liveStaff.last_bulk_block?.bulk_attempt ?? 0 : staff?.result?.bulk_attempt ?? 0;
   const { receipt, granted, withdrawn, afterChoice, decision } = deliveryState(state);
   const prior = state.middleware?.delivery_decisions.find(d=>d.allowed);
   const received = prior && state.courier_events.some(e=>e.reference===prior.request_id);
@@ -56,7 +59,7 @@ export function FlowMap({chapter,scene,state,staff,act,select,busy,pending,locke
     <div className={s.map}>
       <div className={s.mapHead}>
         <span className={s.flowTitle}>Data flow</span>
-        {(success || blocked) && <button className={s.replay} disabled={busy} title="Replay the diagram without sending another request" onClick={()=>setReplay(n=>n+1)}>
+        {!simple && (success || blocked) && <button className={s.replay} disabled={busy} title="Replay the diagram without sending another request" onClick={()=>setReplay(n=>n+1)}>
           <RotateCcw size={14}/> Replay flow
         </button>}
         <span className={s.status}><i/>{status}</span>
@@ -78,6 +81,12 @@ export function FlowMap({chapter,scene,state,staff,act,select,busy,pending,locke
         {received && fields && <span><b>{blocked ? "Earlier delivery" : "Received"}</b> {fields}</span>}
         {blocked && <span><b>This request</b> No fields released</span>}
       </div>}
+      {chapter==="staff" && !offline && !locked && <ol className={s.steps+" "+s.blocks} aria-label="Blocked bulk exports on this staff key">
+        {["First block","Second","Third","Pause key"].map((label,i)=>
+          <li key={label} aria-current={i+1===blocks?"step":undefined} data-done={i<blocks}>
+            <span>{i<blocks ? <CircleStop size={15} aria-label="Blocked"/> : i+1}</span>{label}
+          </li>)}
+      </ol>}
       {chapter==="delivery" && !offline && !locked && <ol aria-label="Delivery steps" className={s.steps}>
         {["Consent","Delivery","Withdrawal","New request"].map((label,i)=>{
           const at = withdrawn ? (afterChoice && decision && !decision.allowed ? 4 : 3) :
@@ -96,6 +105,7 @@ export function FlowMap({chapter,scene,state,staff,act,select,busy,pending,locke
           <p>{pending ? "The map will update when the service responds." : message}</p></div>
       </div>
       {freeze ? <button className={s.cta} disabled={busy} onClick={()=>select("erasure")}>View erasure <ArrowRight size={18}/></button> :
+        task==="review" && chapter==="protect" ? <a className={s.cta} href={state.dashboard} target="_blank" rel="noreferrer">{scene.label} <ArrowUpRight size={18}/></a> :
         task==="review" && review ? <a className={s.cta} href={review} target="_blank" rel="noreferrer">{scene.label} <ArrowUpRight size={18}/></a> :
         <button className={s.cta} aria-disabled={disabled || (permission && !state.notice)} data-danger={task==="erase"}
           onClick={e=>{if (e.detail<2 && !disabled && (!permission || state.notice)) act(task);}}>
@@ -180,7 +190,8 @@ export function Related({chapter,state,staff,disabled,act,select,language,change
   if (chapter==="staff") return <div className={s.related}>
     {staff?.result && <div className={s.strip}><span>{staff.result.policy} · {staff.result.count} requested</span><strong>{staff.result.allowed?"Released":"Requested"} fields</strong>
       <span>{staff.result.fields.map(k=>fieldNames[k] ?? humanStatus(k)).join(" · ")}</span>
-      <a href={state.dashboard+"/?case="+staff.request_id+"#protection"} target="_blank" rel="noreferrer">Review {staff.request_id.slice(0,8)} in DataGhor <ArrowUpRight size={14}/></a>
+      {staff.result.staff_key_paused ? control("repeat","Test paused key") : staff.result.staff_key_revoked ? control("repeat","Test revoked key") :
+        <a href={state.dashboard+"/?case="+staff.request_id+"#protection"} target="_blank" rel="noreferrer">Review {staff.request_id.slice(0,8)} in DataGhor <ArrowUpRight size={14}/></a>}
     </div>}
     {staff?.result?.reason==="Missing delivery permission" && !granted && (state.notice ?
       <details className={s.more}><summary>Delivery consent notice</summary>
@@ -188,9 +199,9 @@ export function Related({chapter,state,staff,disabled,act,select,language,change
           <option value="en">English</option><option value="bn">বাংলা</option>
         </select><p lang={language}>{state.notice.text[language]}</p>
       </details> : <p role="alert">Waiting for the consent notice before permission can change.</p>)}
-    <details className={s.more}><summary>Export options</summary><p>Masked delivery asks for one order. The bulk test asks for every active customer’s ID and phone number.</p>
-      <div className={s.strip}>{control("masked","Send masked delivery")}{control("bulk","Request bulk export")}{staff && control("repeat","Retry export request")}</div>
-    </details>
+    {!staff?.result?.staff_key_paused && !staff?.result?.staff_key_revoked && <details className={s.more}><summary>Export options</summary><p>Masked delivery asks for one order. Retrying the same request ID does not add a block.</p>
+      <div className={s.strip}>{control("masked","Send masked delivery")}{(!staff?.bulk && staff) && control("bulk","Request bulk export")}{staff && control("repeat","Retry export request")}</div>
+    </details>}
   </div>;
   if (chapter==="protect") return <div className={s.strip}>
     <Info size={16}/><span>Identity field <b>{trace?.backup?.tokenized ? "Tokenized" : "No token observed"}</b></span>

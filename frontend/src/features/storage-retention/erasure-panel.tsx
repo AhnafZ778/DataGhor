@@ -2,13 +2,14 @@
 // Owner: Ahnaf Zakaria
 
 import { Archive, UserMinus } from "lucide-react";
-import { type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
 import { useRead } from "@/components/feature";
 import { request, requestNoContent } from "@/components/api";
 import { sources } from "@/components/legal-sources";
-import type { Role } from "@/components/session";
+import { useSession, type Role } from "@/components/session";
 
+import { ErasurePicker, type Account } from "./erasure-picker";
 import { Badge, stamp } from "./record-panel";
 import styles from "./styles.module.css";
 import type { Archived, Erasure } from "./types";
@@ -61,7 +62,7 @@ function Exceptions({ item, busy, run }: { item: Erasure; busy: boolean; run: Ru
   </>;
 }
 
-function Review({ id, busy, run }: { id: string; busy: boolean; run: Run }) {
+function Review({ id, label, busy, run }: { id: string; label: string; busy: boolean; run: Run }) {
   async function approve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -85,6 +86,7 @@ function Review({ id, busy, run }: { id: string; busy: boolean; run: Run }) {
     <details className={styles.details}>
       <summary>Review request</summary>
       <form className={styles.form} onSubmit={(event) => void approve(event)}>
+        <p>Approving erasure for <strong>{label}</strong> can permanently remove this account’s records.</p>
         <p><a href={sources.vat}>VAT Act §107</a> · <a href={sources.erasure}>PDPA §13</a></p>
         <div className={styles.fields}>
           <label>Proceeding reference (optional)<input name="hold_reference" maxLength={80} /></label>
@@ -100,24 +102,55 @@ function Review({ id, busy, run }: { id: string; busy: boolean; run: Run }) {
   );
 }
 
-export function ErasurePanel({ items, archive, role, busy, run, scoped = false }: {
+type PanelProps = {
+  chooser?: boolean;
   scoped?: boolean; items: Erasure[]; archive: Archived[]; role: Role; busy: boolean; run: Run;
+};
+export function ErasurePanel(props: PanelProps) {
+  const [account,setAccount] = useState<Account|null>(null);
+  const [open,setOpen] = useState(()=>!!props.chooser && typeof window!=="undefined" && window.location.hash==="#choose-erasure-account");
+  function select(next:Account|null, show=false) {
+    setOpen(show);
+    setAccount(next);
+    if (!next && !show) requestAnimationFrame(()=>document.getElementById("choose-erasure-account")?.focus());
+  }
+  return <AccountView key={account?.id ?? "all"} {...props} open={open} account={account} select={select}/>;
+}
+
+function AccountView({items: all, archive, role, busy, run, scoped, chooser, open, account, select}: PanelProps & {
+  open:boolean; account:Account|null; select:(a:Account|null,open?:boolean)=>void;
 }) {
+  const {actor,demoEnabled}=useSession();
+  const reviewer=role==="compliance_officer";
+  const selected=useRead<Erasure[]>("/storage-retention/erasures?subject_id="+account?.id,
+    !!account && reviewer,account?.id,2500);
+  const items=account ? selected.data ?? [] : all;
+  const manage:Run = async(task,message)=>{
+    const result=await run(task,message);
+    if (account && reviewer) selected.reload();
+    return result;
+  };
   return (
     <>
-      <section className={styles.panel} aria-labelledby="erasure-title">
+      <section id="account-erasure" className={styles.panel} aria-labelledby="erasure-title">
         <div className={styles.heading}>
           <h2 id="erasure-title"><UserMinus size={20} aria-hidden /> Account erasure</h2>
+          {scoped && reviewer && demoEnabled && actor?.demo &&
+            <a className="data-link secondary" href="/storage-retention#choose-erasure-account">Choose another account</a>}
           {role === "customer" && !items.some((item) => item.status !== "refused") &&
             <button className={styles.button + " " + styles.primary} disabled={busy} type="button" onClick={() => void run(() => request("/storage-retention/erasures", { method: "POST" }), "Erasure request submitted for review.")}>Request erasure</button>}
         </div>
-        {items.length === 0 && <p className={styles.muted}>No erasure requests to show.</p>}
+        {chooser && <ErasurePicker open={open} account={account} select={select} reviewer={reviewer} busy={busy}
+          current={selected.data} refresh={selected.reload}/>}
+        {account && reviewer && selected.error && <p role="alert">{selected.error}</p>}
+        {account && reviewer && selected.loading && <p role="status">Checking requests…</p>}
+        {role!=="company_developer" && !account && items.length === 0 && <p className={styles.muted}>No erasure requests to show.</p>}
         <ul className={styles.rows}>
           {items.map((item) => (
             <li key={item.id}>
               <div className={styles.row}>
                 <div>
-                  <strong>Subject {item.subject_hint}</strong>
+                  <strong>{item.account_reference ?? "Subject "+item.subject_hint}</strong>
                   {scoped && <p>Request <code className="request-reference">{item.id}</code></p>}
                   {item.source_pending && <p>Awaiting storefront acknowledgment</p>}
                   {item.status === "proceeding_hold" && <p>Hold {item.hold_reference} · Review {item.hold_review_on}</p>}
@@ -135,7 +168,7 @@ export function ErasurePanel({ items, archive, role, busy, run, scoped = false }
               {role === "compliance_officer" && <details className={styles.details}>
                 <summary>Record-specific retention</summary><Exceptions item={item} busy={busy} run={run} />
               </details>}
-              {role === "compliance_officer" && item.status === "pending_review" && <Review id={item.id} busy={busy} run={run} />}
+              {role === "compliance_officer" && item.status === "pending_review" && <Review id={item.id} label={item.account_reference ?? "Subject "+item.subject_hint} busy={busy} run={manage} />}
             </li>
           ))}
         </ul>

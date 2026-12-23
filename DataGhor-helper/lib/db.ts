@@ -2,7 +2,25 @@ import { Pool } from "pg";
 
 import { DEMO_CUSTOMER_COUNT } from "./fixtures";
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 8 });
+export const sourceKind = process.env.PADMA_SOURCE_KIND || "";
+function sourcePool() {
+  if (!sourceKind) return new Pool({ connectionString: process.env.DATABASE_URL, max: 8 });
+  const host = process.env.PADMA_SOURCE_HOST || "";
+  const user = process.env.PADMA_SOURCE_USER || "";
+  const password = process.env.PADMA_SOURCE_PASSWORD;
+  const hosted = sourceKind === "prisma";
+  // Use the direct host. The pooled one can lose the search_path set below.
+  const valid = hosted ? host === "db.prisma.io" && /^[A-Za-z0-9_.-]+$/.test(user) :
+    sourceKind === "rehearsal" && host === "db" && user === "padma_app";
+  if (!valid || !password) throw new Error("Padma source is not configured. No fallback database was used.");
+  return new Pool({
+    host, port:5432, user, password, database:hosted ? "postgres" : "helper",
+    ssl: hosted ? { rejectUnauthorized: true } : false,
+    max: 6, connectionTimeoutMillis: 8000, query_timeout: 10000,
+    onConnect: async client => { await client.query("SET search_path TO padma_source, pg_catalog"); },
+  });
+}
+const pool = sourcePool();
 let setup: Promise<void> | undefined;
 
 function initialize() {
@@ -22,7 +40,12 @@ function initialize() {
         ALTER TABLE customers ADD COLUMN IF NOT EXISTS disputed boolean NOT NULL DEFAULT false;
         ALTER TABLE customers ADD COLUMN IF NOT EXISTS erased_at timestamptz;
         ALTER TABLE customers ADD COLUMN IF NOT EXISTS source_linked_at timestamptz;
+        ALTER TABLE customers ADD COLUMN IF NOT EXISTS sync_run uuid;
         ALTER TABLE customers ADD COLUMN IF NOT EXISTS sync_checked_at timestamptz;
+        CREATE TABLE IF NOT EXISTS padma_connection (
+          singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+          sealed_keys text NOT NULL, customer_id integer NOT NULL REFERENCES customers(id)
+        );
         CREATE TABLE IF NOT EXISTS helper_worker_health (
           id boolean PRIMARY KEY DEFAULT true CHECK (id), checked_at timestamptz NOT NULL
         );
@@ -114,7 +137,8 @@ function initialize() {
 }
 
 export async function database() {
-  await initialize();
+  // The private schema is provisioned once, outside the app. Never re-seed an imported store.
+  if (!sourceKind) await initialize();
   return pool;
 }
 
@@ -136,10 +160,10 @@ export async function customerById(id: number) {
   )).rows[0];
 }
 
-export async function directory(search: string, page: number) {
+export async function directory(search: string, page: number, linkedOnly = false) {
   const db = await database();
   const term = "%" + search.replace(/[\\%_]/g, "\\$&") + "%";
-  const filter = "erased_at IS NULL AND (name ILIKE $1 OR city ILIKE $1 OR email ILIKE $1 OR ('PM-' || lpad(id::text,4,'0')) ILIKE $1)";
+  const filter = (linkedOnly ? "subject_id IS NOT NULL AND " : "") + "erased_at IS NULL AND (name ILIKE $1 OR city ILIKE $1 OR email ILIKE $1 OR ('PM-' || lpad(id::text,4,'0')) ILIKE $1)";
   const total = (await db.query<{ count: number }>("SELECT COUNT(*)::int FROM customers WHERE " + filter, [term])).rows[0].count;
   const pageSize = 12;
   const pages = Math.max(1, Math.ceil(total / pageSize));

@@ -1,5 +1,7 @@
 # Padma Market helper
 
+Use the [Prisma source guide](../docs/prisma-source.md) to run Padma on hosted PostgreSQL and import selected customer fields into DataGhor.
+
 A local synthetic storefront for DataGhor. Its PostgreSQL database holds 1,205 customers, orders, tenant-bound links to DataGhor subjects, and courier attempts. The browser calls the helper server, which uses separate company, staff export, courier and SMS keys and a separate scoped customer session for privacy actions.
 
 ## Run the local demo

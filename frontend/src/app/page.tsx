@@ -10,12 +10,13 @@ import { dhakaTime } from "@/components/feature";
 import { roles, useSession, type Role } from "@/components/session";
 
 import { ShopLink } from "./journey";
+import { Connection } from "./connection";
 import { Protection } from "./protection";
 import styles from "./overview.module.css";
 
 type Metric = { label: string; count: number; href: string };
 type Activity = { label: string; outcome: string; tone: "good" | "attention"; occurred_at: string; href: string | null; reference: string | null };
-type Snapshot = {
+export type Snapshot = {
   company: string | null;
   metrics: Metric[];
   attention: Metric[];
@@ -29,10 +30,13 @@ const metricIcons: Record<string, typeof Database> = {
 const formatCount = new Intl.NumberFormat("en-BD");
 
 function Dashboard({ role }: { role: Role }) {
+  const {pairing} = useSession();
+  const presentation = pairing && role === "company_developer";
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (presentation) return;
     const controller = new AbortController();
     let nextRefresh: ReturnType<typeof setTimeout>;
 
@@ -54,12 +58,12 @@ function Dashboard({ role }: { role: Role }) {
       controller.abort();
       clearTimeout(nextRefresh);
     };
-  }, []);
+  }, [presentation]);
 
   const operator = role === "company_developer" || role === "compliance_officer";
   const reviewsWork = role !== "customer";
   return <>
-    <header className={styles.heading}>
+    {presentation ? <Connection showOverview={setSnapshot}/> : <header className={styles.heading}>
       <div className={styles.headline}>
         <p className={styles.context}>{snapshot?.company ? snapshot.company + " · " : ""}{roles[role]}</p>
         <h1>Data protection overview</h1>
@@ -80,9 +84,9 @@ function Dashboard({ role }: { role: Role }) {
           </div>
         </div>}
       </div>
-    </header>
-    {error && <p className="alert error" role="alert">{error}{snapshot ? " Showing the last successful update." : ""}</p>}
-    {!snapshot && !error && <p role="status">Loading activity…</p>}
+    </header>}
+    {!presentation && error && <p className="alert error" role="alert">{error}{snapshot ? " Showing the last successful update." : ""}</p>}
+    {!presentation && !snapshot && !error && <p role="status">Loading activity…</p>}
     {snapshot && <>
       <section className={styles.metrics} aria-label="Current status">
         {snapshot.metrics.map((metric) => {
@@ -131,7 +135,7 @@ export default function Overview() {
 }
 
 function OverviewContent() {
-  const { actor, loading, demoEnabled, selectRole } = useSession();
+  const { actor, loading, demoEnabled, pairing, selectRole } = useSession();
   const [switching,setSwitching] = useState(false);
   const [failed,setFailed] = useState(false);
   const params = useSearchParams();
@@ -152,14 +156,14 @@ function OverviewContent() {
           {demoEnabled && <button className="data-button" disabled={switching} onClick={async()=>{
             setFailed(false);
             setSwitching(true);
-            try { await selectRole("compliance_officer"); }
+            try { await selectRole(pairing ? "company_developer" : "compliance_officer"); }
             catch { setFailed(true); }
             finally { setSwitching(false); }
-          }}>Continue as compliance reviewer</button>}
+          }}>{pairing ? "Continue as company admin" : "Continue as compliance reviewer"}</button>}
           <Link href="/sign-in" className="data-link secondary">Sign in or register</Link>
           <ShopLink/>
         </div>
-        {failed && <p role="alert">Could not open the reviewer session. Please try again.</p>}
+        {failed && <p role="alert">Could not open the demo session. Please try again.</p>}
       </>}
     </div>
     <div className={styles.instrument} aria-hidden="true" />

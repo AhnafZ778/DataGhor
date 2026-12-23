@@ -9,13 +9,16 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.access import Db, Registry, subject_for_actor, tenant
 from app.core.auth import CurrentActor, current_actor
+from app.core.config import settings
 from app.core.contracts import Actor, Purpose, RecordRef, Role
 from app.core.db import sessions
 from app.core.models import Company
 from app.features.catalog_consent.models import CompanyApplication, Consent
+from app.features.integration.models import StoreConnection
 from app.features.partner_corrections.models import Partner
 from app.features.secure_access.models import ApiKey
 from app.features.storage_retention.models import LinkedRecord
@@ -87,7 +90,7 @@ def list_keys(actor: CurrentActor, db: Db, services: Registry) -> dict:
     ).limit(50))
     return {
         "approval": app.state if app else "unregistered", "paid": status.paid, "plan": status.plan, "entitlement": status.entitlement,
-        "keys": [{"id": row.id, "hint": row.hint, "revoked": bool(row.revoked_at), "vault_purposes": row.vault_purposes, "export_scope": row.export_scope} for row in rows],
+        "keys": [{"id": row.id, "hint": row.hint, "revoked": bool(row.revoked_at), "paused_case_id": row.paused_case_id if not row.revoked_at else None, "vault_purposes": row.vault_purposes, "export_scope": row.export_scope} for row in rows],
     }
 
 
@@ -104,10 +107,22 @@ class KeyOptions(BaseModel, extra="forbid"):
     vault_purposes: list[Purpose] = Field(default_factory=list, max_length=3)
 
 
+def create_credential(db: Session, company: UUID, scope: ExportScope | None, purposes: list | None):
+    value = "dg_" + secrets.token_urlsafe(32)
+    row = ApiKey(
+        export_scope=scope.model_dump(mode="json") if scope else None,
+        id=uuid4(), company_id=company, digest=digest_key(value), hint=value[-8:],
+        created_at=datetime.now(UTC), vault_purposes=sorted(set(purposes)) if purposes is not None else None,
+    )
+    db.add(row)
+    return row, value
+
+
 @router.post("/keys", status_code=201)
 def issue_key(actor: CurrentActor, db: Db, services: Registry, response: Response, body: KeyOptions | None = None) -> dict:
     company = tenant(actor, Role.COMPANY_DEVELOPER)
-    value = "dg_" + secrets.token_urlsafe(32)
+    if settings().pairing_secret:
+        raise HTTPException(409, "Use the connection key on Overview in presentation mode.")
     with db.begin():
         require_subscription(company, db, services)
         scope = body.export_scope if body else None
@@ -119,12 +134,7 @@ def issue_key(actor: CurrentActor, db: Db, services: Registry, response: Respons
                 raise HTTPException(422, "Select a registered company partner.")
             if body.vault_purposes:
                 raise HTTPException(422, "Export keys cannot recover vault values.")
-        row = ApiKey(
-            export_scope=scope.model_dump(mode="json") if scope else None,
-            id=uuid4(), company_id=company, digest=digest_key(value), hint=value[-8:],
-            created_at=datetime.now(UTC), vault_purposes=sorted(set(body.vault_purposes)) if body else None,
-        )
-        db.add(row)
+        row, value = create_credential(db, company, scope, body.vault_purposes if body else None)
     response.headers["Cache-Control"] = "no-store"
     return {"id": row.id, "key": value}
 
@@ -140,14 +150,30 @@ def revoke_key(key_id: UUID, actor: CurrentActor, db: Db) -> None:
             row.revoked_at = datetime.now(UTC)
 
 
+def require_store_unpaused(db: Session, installation: StoreConnection) -> None:
+    # A paired store has four scoped credentials. The staff incident is their
+    # single pause flag, so recovery cannot revive a separately revoked key.
+    staff_id = installation.key_ids.get("staff")
+    staff = db.get(ApiKey, UUID(staff_id)) if staff_id else None
+    if not staff or staff.company_id != installation.company_id:
+        raise HTTPException(403, "Check the Padma Market installation.")
+    if staff.paused_case_id:
+        raise HTTPException(423, "Padma Market access paused. Use Reactivate key in the administrator email.")
+
+
 def service_actor(authorization: str | None, db: Db, services: Registry, *, operation: str = "company") -> Actor:
     if not authorization or not authorization.startswith("Bearer dg_") or len(authorization) != 53:
         raise HTTPException(401, "A valid company API key is required.")
     key = db.scalar(select(ApiKey).where(
-        ApiKey.digest == digest_key(authorization.removeprefix("Bearer ")), ApiKey.revoked_at.is_(None),
+        ApiKey.digest == digest_key(authorization.removeprefix("Bearer ")), ApiKey.revoked_at.is_(None), ApiKey.paused_case_id.is_(None),
     ))
     if key is None:
         raise HTTPException(401, "A valid company API key is required.")
+    if settings().pairing_secret:
+        installation = db.get(StoreConnection, key.company_id)
+        if not installation or str(key.id) not in installation.key_ids.values():
+            raise HTTPException(403, "Connect Padma Market using its one-time key.")
+        require_store_unpaused(db, installation)
     mode = key.export_scope.get("mode", "staff") if key.export_scope is not None else "company"
     if operation != "gateway" and mode != operation:
         raise HTTPException(403, "This credential cannot perform that operation.")

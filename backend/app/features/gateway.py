@@ -53,8 +53,8 @@ def authorize(credentials, db, services):
     authorization = f"Bearer {credentials.credentials}" if credentials else None
     actor = service_actor(authorization, db, services, operation="gateway")
     key = db.get(ApiKey, actor.actor_id, with_for_update=True, populate_existing=True)
-    if not key or key.revoked_at:
-        raise HTTPException(401, "Service key revoked.")
+    if not key or key.revoked_at or key.paused_case_id:
+        raise HTTPException(401, "Service key is inactive.")
     scope = ExportScope.model_validate(key.export_scope) if key.export_scope else None
     return actor, scope
 

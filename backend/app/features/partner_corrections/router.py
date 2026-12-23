@@ -17,12 +17,14 @@ from app.core.auth import CurrentActor
 from app.core.config import settings
 from app.core.contracts import Actor, Category, Purpose, RecordRef, Role, Services
 from app.core.models import Subject
+from app.features.catalog_consent.export_consent import consent_denial
 from app.features.catalog_consent.models import Account, Consent
 from app.features.gateway import authorize, record, reserve
 from app.features.integration import SourceLink, destination_denial
 from app.features.partner_corrections.billing import router as billing
 from app.features.partner_corrections.corrections import router as correction
 from app.features.partner_corrections.evidence import ShareResult, capture_evidence, decision_view
+from app.features.partner_corrections.export_policy import partner_denial
 from app.features.partner_corrections.models import (
     Correction,
     Disclosure,
@@ -106,12 +108,6 @@ def set_sharing(partner_id: UUID, body: SharingState, actor: CurrentActor, db: D
         return partner_view(partner)
 
 
-def sharing_denial(partner: Partner, consent: Consent | None) -> str | None:
-    if partner.state != "active":
-        return "partner_paused" if partner.state == "paused" else "partner_blocked"
-    return None if consent and consent.granted else "consent_missing"
-
-
 def store_disclosure(
     db: Session, subject: Subject, partner: Partner, purpose: Purpose, actor: Actor, services: Services,
     *, mask_name: bool = False,
@@ -178,7 +174,8 @@ def company_share(partner_id: UUID, body: CompanyShare, credentials: CompanyCred
 
         def deny(reason, status=403):
             record(db, review, actor, {**policy, "reason": reason, "allowed": False,
-                                      "released": "no", "http_status": status}, high_risk=True)
+                                      "released": "no", "http_status": status,
+                                      "checks": {"partner": "blocked", "consent": "not_checked"}}, high_risk=True)
             return JSONResponse({**review.decision, "detail": reason}, status_code=status)
 
         if not scope or scope.mode != mode or body.purpose not in {Purpose.HOME_DELIVERY, Purpose.PROMO_SMS}:
@@ -195,10 +192,12 @@ def company_share(partner_id: UUID, body: CompanyShare, credentials: CompanyCred
         if not link or link.source != scope.source:
             return deny("Source outside credential scope")
         consent = db.get(Consent, (company, subject.id, body.purpose))
+        partner_reason = partner_denial(partner) or destination_denial(company, partner.id)
+        consent_reason = None if partner_reason else consent_denial(consent)
         attempt = DisclosureAttempt(
             company_id=company, request_id=body.request_id, subject_id=subject.id,
             partner_id=partner.id, purpose=body.purpose, occurred_at=review.created_at,
-            reason=sharing_denial(partner, consent) or destination_denial(company, partner.id),
+            reason=partner_reason or consent_reason,
         )
         fields = []
         if attempt.reason is None:
@@ -223,7 +222,14 @@ def company_share(partner_id: UUID, body: CompanyShare, credentials: CompanyCred
         record(db, review, actor, {
             **policy, "allowed": allowed, "reason": attempt.reason or "approved",
             "released": "yes" if allowed else "no", "fields": fields if allowed else policy["fields"],
-            "receipt": attempt.evidence["receipt_sequence"], "consent": attempt.evidence["consent"],
+            # A partner refusal reports no consent result, so the case cannot contradict itself.
+            **({} if partner_reason else {
+                "receipt": attempt.evidence["receipt_sequence"], "consent": attempt.evidence["consent"],
+            }),
+            "checks": {
+                "partner": "blocked" if partner_reason else "passed",
+                "consent": "not_checked" if partner_reason else "blocked" if consent_reason else "passed",
+            },
         }, high_risk=attempt.reason in HIGH_RISK_DENIALS)
         return decision_view(attempt)
 
@@ -336,6 +342,17 @@ def acknowledge(action_id: UUID, actor: CurrentActor, db: Db) -> dict:
         return {"acknowledged_at": row.acknowledged_at}
 
 
+INDICATOR_MEANINGS = {
+    "nid_candidate": "a possible Bangladesh National ID (NID) number, which is Restricted.",
+    "bangladesh_mobile": "a Bangladeshi mobile phone number, which is Confidential.",
+    "medical_data": "medical or health information, which is Restricted.",
+    "bank_data": "bank or payment account details, which are Restricted.",
+    "contact_column": "contact information, which is Confidential.",
+    "public_label": "a column the source labels as public.",
+    "metadata_only": "no specific sensitivity signal was found.",
+}
+
+
 @router.post("/findings/{finding_id}/explain")
 def explain(finding_id: UUID, body: Explain, actor: CurrentActor, services: Registry) -> dict:
     company = tenant(actor, Role.COMPLIANCE_OFFICER)
@@ -349,7 +366,9 @@ def explain(finding_id: UUID, body: Explain, actor: CurrentActor, services: Regi
     if config.openrouter_api_key:
         prompt = (
             f"Explain these generic scan indicators in {'Bangla' if body.language == 'bn' else 'English'}: "
-            f"{', '.join(indicators)}. Only use synthetic examples. "
+            f"{', '.join(indicators)}. The data is from a company in Bangladesh. "
+            f"Meanings: {' '.join(f'{name} = {INDICATOR_MEANINGS[name]}' for name in indicators)} "
+            f"The rule-based classification is {finding.suggested_category}. Only use synthetic examples. "
             'Output JSON with keys explanation and category. Allowed categories are '
             'Public, Internal, Confidential, Restricted.'
         )

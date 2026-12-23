@@ -12,6 +12,8 @@ from app.core.contracts import Category, ScanFinding
 from app.core.db import engine
 from app.core.demo import COMPANY_ID
 from app.features.catalog_consent.models import Finding, ScannerFixture
+from app.features.integration.models import StoreConnection
+from app.features.secure_access.models import ApiKey
 
 
 def classify(column: str, values: list) -> tuple[tuple[str, ...], Category]:
@@ -58,6 +60,12 @@ def source_for(company_id: UUID) -> tuple[Engine, str, str | None, bool]:
 
 
 def scan(company_id: UUID, db: Session) -> int:
+    if settings().pairing_secret:
+        connection = db.get(StoreConnection, company_id)
+        key = connection.key_ids.get("company") if connection else None
+        credential = db.get(ApiKey, UUID(key)) if key else None
+        if not credential or credential.revoked_at or credential.company_id != company_id:
+            raise LookupError("Connect Padma Market from the company overview first.")
     source, schema, selected_table, dispose = source_for(company_id)
     discoveries = []
     try:
@@ -77,7 +85,10 @@ def scan(company_id: UUID, db: Session) -> int:
                 columns = list(table.columns)
                 if not columns:
                     continue
-                rows = connection.execute(select(*columns).limit(24)).mappings().all()
+                # Dedicated Padma imports classify column names only. Never sample profiles
+                # before approval, including on automatic and manually requested rescans.
+                metadata_only = schema == "padma_source" and name == "scan_customer_profiles"
+                rows = [] if metadata_only else connection.execute(select(*columns).limit(24)).mappings().all()
                 for col in columns:
                     signals, category = classify(col.name, [row[col.name] for row in rows])
                     discoveries.append({

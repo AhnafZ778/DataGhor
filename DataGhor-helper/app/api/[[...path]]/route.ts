@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { addDemoCustomer } from "@/lib/selection";
 import { DEMO_CUSTOMER_COUNT } from "@/lib/fixtures";
 import { customerById, deliveriesFor, directory, ordersFor } from "@/lib/db";
 import {
-  staffExport, consent, dashboard, download, entitlement, IntegrationError, isConnected, linkCustomer,
+  connectStore, disconnectStore, manual, pairingStatus, staffExport, consent, dashboard, download, entitlement, IntegrationError, isConnected, linkCustomer,
   permissions, promotionalInbox, promotionalMessage, protect, readCustomerNotice, requestRight, rights, send, syncState,
 } from "@/lib/dataghor";
 import { permittedOrigin, previewCookie, previewCustomer, previewSeconds, previewToken } from "@/lib/security";
@@ -22,7 +23,7 @@ function json(data: unknown, status = 200) {
 }
 
 function fixtureId(value?: string) {
-  if (!value || !/^\d{1,4}$/.test(value) || Number(value) < 1 || Number(value) > DEMO_CUSTOMER_COUNT) {
+  if (!value || !/^\d{1,4}$/.test(value) || Number(value) < 1 || Number(value) > (manual ? 9999 : DEMO_CUSTOMER_COUNT)) {
     throw new IntegrationError(404, "Customer could not be found.");
   }
   return Number(value);
@@ -73,8 +74,14 @@ export async function GET(req: NextRequest, context: Context) {
     if (area === "customers" && parts.length === 1) {
       const term = req.nextUrl.searchParams.get("q")?.trim().slice(0, 100) || "";
       const requested = Math.max(1, Number.parseInt(req.nextUrl.searchParams.get("page") || "1", 10) || 1);
-      return json(await directory(term, requested));
+      return json(await directory(term, requested, req.nextUrl.searchParams.get("linked")==="1"));
     }
+    if (area === "connection" && parts.length === 1) {
+      const pairing = manual ? await pairingStatus() : null;
+      return json({ online: pairing ? pairing.state === "connected" : await isConnected(), dashboard, entitlement,
+        pairing: pairing && {...pairing, source:process.env.PADMA_SOURCE_KIND || null} });
+    }
+    if (manual && !(await isConnected(true))) return json({ error:"Connect Padma Market on the Customers page first." }, 403);
     if (area === "customers" && id && parts.length === 2) return json(await profile(fixtureId(id)));
     if (area === "walkthrough" && id === "readiness" && parts.length === 2) return json(await walkthroughReadiness());
     if (area === "walkthrough" && id === "fresh" && parts.length === 2) {
@@ -86,7 +93,6 @@ export async function GET(req: NextRequest, context: Context) {
       return state ? json(state) : json({ error: "Customer could not be found." }, 404);
     }
     if (area === "deliveries" && parts.length === 1) return json(await deliveriesFor());
-    if (area === "connection" && parts.length === 1) return json({ online: await isConnected(), dashboard, entitlement });
     if (area === "privacy" && parts.length === 1) return json(await privacy(req.nextUrl.searchParams.has("customer")
       ? requirePreview(req, req.nextUrl.searchParams.get("customer")) : customerSession(req)));
     if (area === "exports" && id && uuid.test(id) && (action === "pdf" || action === "json") && parts.length === 3) {
@@ -101,6 +107,22 @@ export async function POST(req: NextRequest, context: Context) {
     if (!permittedOrigin(req)) return json({ error: "Open this request from the local helper." }, 403);
     const parts = (await context.params).path ?? [];
     const [area, id, action] = parts;
+    if (manual && area === "connection" && id === "disconnect" && parts.length === 2) {
+      const body = await req.json();
+      const response = json(await disconnectStore(body?.connectionId, req.headers.get("cookie") || ""));
+      response.cookies.delete(previewCookie);
+      return response;
+    }
+    if (manual && area === "connection" && parts.length === 1) {
+      const body = await req.json();
+      if (typeof body?.key !== "string") return json({error:"Paste the DataGhor connection key."}, 422);
+      return json(await connectStore(body.key.trim(), fixtureId(String(body.customer))));
+    }
+    if (manual && !(await isConnected(true))) return json({ error:"Connect Padma Market on the Customers page first." }, 403);
+    if (manual && area === "demo-customer" && parts.length === 1) {
+      const created = await addDemoCustomer();
+      return created ? json(created, 201) : json({error:"The synthetic customer directory is full."},409);
+    }
     if (area === "customers" && id && parts.length === 3) {
       const customerId = fixtureId(id);
       const customer = await customerById(customerId);

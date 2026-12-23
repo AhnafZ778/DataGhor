@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app.core.models import Subject
 from app.features.catalog_consent.models import Consent
-from app.features.integration.destinations import DestinationError
 from app.features.partner_corrections.models import DisclosureAttempt, Partner
 from app.features.storage_retention.models import Receipt
 
@@ -28,7 +27,8 @@ class DecisionEvidence(BaseModel):
 class ShareResult(BaseModel):
     request_id: UUID
     allowed: bool
-    reason: DestinationError | Literal["partner_paused", "partner_blocked", "consent_missing", "field_not_authorized", "storage_unavailable", "approved"]
+    # The two destination reasons only appear on decisions saved before that check was removed.
+    reason: Literal["destination_not_approved", "destination_check_unavailable", "partner_paused", "partner_blocked", "consent_missing", "field_not_authorized", "storage_unavailable", "approved"]
     disclosure_id: UUID | None
     occurred_at: datetime
     purpose: str

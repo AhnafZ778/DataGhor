@@ -1,8 +1,16 @@
 # DataGhor
 
+[Ahnaf · Show the staff key pause, email and reactivation](docs/staff-alerts.md)
+
+[Import selected Padma customer fields from Prisma Postgres](docs/prisma-source.md) covers the private setup, the two-site demo and how to verify the local copy.
+
 DataGhor checks whether a company may share customer data, records each decision and manages encrypted backups. Use Padma Market to send a request and the DataGhor dashboard to inspect what happened.
 
 [Feature walkthrough](docs/industry-walkthrough.md) · [External APIs](docs/providers.md) · [Team responsibilities](#who-owns-each-part)
+
+## Show the API key connection
+
+From the repository root, run `python3 scripts/present.py` with Docker running. Open [Padma Market](http://localhost:3002) and [DataGhor](http://localhost:14000). Choose **Company admin** in DataGhor, generate a one-time key and paste it in Padma Market. Verify the active customer count in DataGhor. Choose customers and fields before starting synchronization. The [faculty walkthrough](docs/presentation.md) covers the live backup and revocation. This uses separate data from the automatic setup below.
 
 ## Run the paired storefront and dashboard
 
@@ -60,10 +68,10 @@ For a disclosure, send `request_id`, `subject_id`, and `purpose` in the JSON bod
 
 | Owner | Backend | Frontend | Module 1 | Module 2 and shared workflow | Module 3 presentation responsibility |
 | --- | --- | --- | --- | --- | --- |
-| Anik Rahman | [catalog_consent](backend/app/features/catalog_consent/) | [catalog-consent](frontend/src/features/catalog-consent/) | Database scanner and classification, bilingual permissions | Disputed records, registration and OTP | Check consent for every subject before release and demonstrate withdrawal with a new request ID. |
+| Anik Rahman | [catalog_consent](backend/app/features/catalog_consent/) | [catalog-consent](frontend/src/features/catalog-consent/) | Database scanner and classification, bilingual permissions | Disputed records, registration and OTP | [Consent check](backend/app/features/catalog_consent/export_consent.py). Check consent for every subject before release and demonstrate withdrawal with a new request ID. |
 | Ahnaf Zakaria | [storage_retention](backend/app/features/storage_retention/) | [storage-retention](frontend/src/features/storage-retention/) | Dhaka backup, consent receipt chain | Deletion and legal retention, project setup and integration | Review incidents, contain a service or recipient, prepare notices and record external filing. |
 | Noshin Anjum Nijhum | [secure_access](backend/app/features/secure_access/) | [secure-access](frontend/src/features/secure-access/) | Token vault, live permission checker | PDF and JSON exports, trade-license approval and API keys | Trace decisions and coverage, export redacted evidence and explain statutory ceilings. |
-| Tabassum Islam Masratul | [partner_corrections](backend/app/features/partner_corrections/) | [partner-corrections](frontend/src/features/partner-corrections/) | Partner sharing controls, OpenRouter scan explanations | NID or passport correction and partner notifications, Stripe Sandbox | Enforce scoped partner and export routes, field masking, batch limits and safe retries. |
+| Tabassum Islam Masratul | [partner_corrections](backend/app/features/partner_corrections/) | [partner-corrections](frontend/src/features/partner-corrections/) | Partner sharing controls, OpenRouter scan explanations | NID or passport correction and partner notifications, Stripe Sandbox | [Partner check](backend/app/features/partner_corrections/export_policy.py). Enforce scoped partner and export routes, field masking, batch limits and safe retries. |
 
 Start with `router.py` for HTTP entry points and `runtime.py` for each domain's shared service. The [service contracts](backend/app/core/contracts.py), web shell, Compose file, dependencies, and ordered Alembic migrations are shared files. Coordinate changes to those files with Ahnaf and the affected owners. Each teammate opens a short-lived PR directly to `main`, commits their own contribution, and lists the commands and workflow they tested. Integrate from the latest `main` using a linear merge, then retire the merged branch.
 
@@ -84,4 +92,4 @@ In the private `.env`, configure `STRIPE_SECRET_KEY`, the three `STRIPE_PRICE_*`
 
 ## Demo integrations
 
-Evidence images go through file validation, encrypted storage, and manual review in the app. Porichoy OCR, live government submissions, and external partner delivery are outside the configured demo. Notices and acknowledgments are visible in the role-specific inboxes. The officer can record an Authority reference after handling the submission. Demo sign-in uses a local code by default. The [three-provider viva guide](docs/providers.md) shows how to configure and demonstrate OpenRouter scan explanations, Resend sign-in emails and a Supabase check for approved destinations. SMTP over TLS remains available outside demo mode. The privacy and storage workflows are tested with synthetic identities and records.
+Evidence images go through file validation, encrypted storage, and manual review in the app. Porichoy OCR, live government submissions, and external partner delivery are outside the configured demo. Notices and acknowledgments are visible in the role-specific inboxes. The officer can record an Authority reference after handling the submission. Demo sign-in uses a local code by default. The [provider viva guide](docs/providers.md) shows how to configure and demonstrate OpenRouter scan explanations and Resend sign-in emails. SMTP over TLS remains available outside demo mode. The privacy and storage workflows are tested with synthetic identities and records.

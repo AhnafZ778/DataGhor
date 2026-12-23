@@ -27,6 +27,7 @@ class SourceLink(MainBase):
     record_id: Mapped[UUID | None]
     policy_fields: Mapped[list | None] = mapped_column(JSON)
     protection_revision: Mapped[int | None]
+    sync_run: Mapped[UUID | None]
     linked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -63,3 +64,34 @@ class ExportPage(MainBase):
     snapshot: Mapped[str] = mapped_column(String(64))
     nonce: Mapped[bytes] = mapped_column(LargeBinary)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class StoreConnection(MainBase):
+    """Single Padma installation per demo company. No plaintext credentials."""
+    __tablename__ = "integration_store_connections"
+
+    company_id: Mapped[UUID] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    generation: Mapped[UUID]
+    digest: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reference: Mapped[str | None] = mapped_column(String(80))
+    key_ids: Mapped[dict] = mapped_column(JSON)
+
+
+class StoreSync(MainBase):
+    """The current installation's inventory and a versioned sync policy."""
+    __tablename__ = "integration_store_sync"
+
+    company_id: Mapped[UUID] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    generation: Mapped[UUID]
+    total: Mapped[int]
+    ids: Mapped[list] = mapped_column(JSON)
+    headings: Mapped[list | None] = mapped_column(JSON)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    run: Mapped[UUID | None]
+    scope: Mapped[str] = mapped_column(String(12))
+    fields: Mapped[list] = mapped_column(JSON)
+    filter_ids: Mapped[list] = mapped_column(JSON)
+    paused: Mapped[bool]
+    heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    warning: Mapped[str | None] = mapped_column(String(180))

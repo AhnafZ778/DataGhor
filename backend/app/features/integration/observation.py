@@ -35,7 +35,28 @@ class DataRequest(BaseModel):
     source_collected: bool = False
 
 
-class Observation(BaseModel):
+class BulkDecision(BaseModel):
+    request_id: UUID
+    reason: str
+    allowed: bool
+    count: int
+    policy: str
+    fields: list[str]
+    mask_name: bool
+    bulk_attempt: int
+    bulk_limit: int
+    staff_key_paused: bool = False
+    staff_key_revoked: bool = False
+    email_queued: bool = False
+
+
+class StaffState(BaseModel):
+    last_bulk_block: BulkDecision | None = None
+    store_generation: UUID | None = None
+    staff_access: str | None = None
+
+
+class Observation(StaffState):
     subject: UUID
     account: str
     source_reference: str | None

@@ -1,3 +1,7 @@
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
 export async function api<T>(path: string, options?: { data?: unknown; method?: string; signal?: AbortSignal; customer?: number }): Promise<T> {
   const form = options?.data instanceof FormData;
   const headers = new Headers();
@@ -9,7 +13,12 @@ export async function api<T>(path: string, options?: { data?: unknown; method?: 
     headers,
     body: form ? options?.data as FormData : options?.data === undefined ? undefined : JSON.stringify(options.data),
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "The helper could not complete this request.");
+  // An aborted body can reject after a successful response header.
+  const data = await response.json().catch(() => {
+    options?.signal?.throwIfAborted();
+    throw new Error("The store response was interrupted. Please try again.");
+  });
+  options?.signal?.throwIfAborted();
+  if (!response.ok) throw new ApiError(response.status, data.error || "The helper could not complete this request.");
   return data as T;
 }

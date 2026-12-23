@@ -1,5 +1,5 @@
 import type { Walkthrough } from "@/lib/walkthrough";
-import type { DeliveryDecision } from "@/lib/dataghor";
+import type { DeliveryDecision, StaffResult } from "@/lib/dataghor";
 import type { Picture } from "./illustrations";
 import { code, humanStatus } from "../ui";
 
@@ -14,7 +14,7 @@ export const chapters = {
 export type Chapter = keyof typeof chapters;
 export const sequence = Object.keys(chapters) as Chapter[];
 export type StaffRequest = { request_id: string; bulk: boolean };
-export type StaffResult = { request_id: string; reason: string; allowed: boolean; count: number; policy: string; fields: string[]; mask_name: boolean };
+export type { StaffResult };
 export type Staff = StaffRequest & { result?: StaffResult };
 export type Command = "protect" | "delivery" | "send" | "retry" | "grant" | "withdraw" | "staff" | "bulk" | "masked" | "repeat" |
   "correction" | "export" | "erase" | "review" | "pdf" | "json" | "fresh" | "dispute" | "nextCorrection";
@@ -91,10 +91,28 @@ function staffScene(granted: boolean, staff?: Staff): Scene {
   const bulk = staff?.bulk ?? true;
   const base = { from: bulk ? "IDs and phone numbers" : "One delivery", target: bulk ? "External destination" : "Courier inbox", end: bulk ? "external" as const : "truck" as const };
   if (!staff) return { ...base, tone: "ready", check: "Check staff access", outcome: "No request yet",
-    headline: "Test a bulk export", detail: "Ask for every active customer’s ID and phone number at an external destination. The staff key covers courier deliveries only.",
+    headline: "Test a bulk export", detail: "Ask to send everyone’s ID and phone number outside the company. Four blocked requests will pause this staff key.",
     action: "bulk", label: "Request bulk export" };
   if (!result) return { ...base, tone: "waiting", check: "Result unknown", outcome: "No confirmation",
     headline: "This export still needs a decision", detail: "Use the same ID to recover the response.", action: "repeat", label: "Retry export request" };
+  if (result.bulk_attempt && result.bulk_limit) {
+    const left = result.bulk_limit - result.bulk_attempt;
+    if (result.staff_key_paused) return { ...base, tone: "blocked", check: "Staff key paused", outcome: "No records released",
+      headline: "Staff key paused · 4 of 4", detail: result.email_queued ?
+        "The company admin must use the Reactivate key button in the warning email." :
+        "Email is off. Configure administrator email to restore this key.",
+      action: "review", label: "Open case in DataGhor" };
+    if (result.staff_key_revoked) return { ...base, tone: "blocked", check: "Staff key revoked", outcome: "No records released",
+      headline: "Staff key revoked after four blocks", detail: result.email_queued ?
+        "DataGhor stopped all four exports. Open the case to check the administrator email." :
+        "DataGhor stopped all four exports. Administrator email is off for this connection.",
+      action: "review", label: "Open case in DataGhor" };
+    return { ...base, tone: "blocked", check: result.reason, outcome: "No records released",
+      headline: "Bulk export blocked · " + result.bulk_attempt + " of " + result.bulk_limit,
+      detail: (result.reason === "Unapproved destination" ? "This destination is not approved." : result.reason + ".") +
+        (left === 1 ? " One more block will pause the key." : " " + left + " more blocks will pause the key."),
+      action: "bulk", label: "Request bulk export" };
+  }
   if (!bulk && !result.allowed && result.reason === "Missing delivery permission") {
     if (granted) return { ...base, tone: "waiting", check: "Consent granted", outcome: "Awaiting new request",
       headline: "Permission is now on", detail: "The previous request stays blocked. Send a new request for one masked delivery.",
@@ -123,7 +141,7 @@ function rightsScene(kind: "correction" | "export" | "erasure", state: Walkthrou
     end: isErase ? "archive" : "file", outcome: "No change yet", tone: "ready",
     headline: kind === "correction" ? "Submit a corrected address" : isErase ? "Request account erasure" : "Request a personal copy",
     detail: kind === "correction" ? "Send the proposed address and a sample evidence image for review." :
-      isErase ? "This freezes the synthetic account during review. Approval can permanently remove records." :
+      isErase ? "Check the customer ID before submitting. Approval can permanently remove records." :
       "The shop collects this customer’s data. A reviewer decides whether to release the download.",
     action: isErase ? "erase" : kind, label: kind === "correction" ? "Request address correction" : isErase ? "Request erasure" : "Request export",
   };
@@ -149,7 +167,7 @@ function rightsScene(kind: "correction" | "export" | "erasure", state: Walkthrou
   }
   if (isErase && row.status === "verified") return { ...review, tone: "success", check: "Erasure verified",
     outcome: customer.erased ? "Shop copy removed" : "Check source status", headline: "DataGhor verified erasure",
-    detail: "Check the acknowledgments in Activity. Records under a retention hold follow a separate policy.", action:"fresh", label:"Use fresh customer" };
+    detail: "Check the acknowledgments in Activity. Records under a retention hold follow a separate policy.", action:"fresh", label:"Switch customer" };
   if (isErase && !["pending","pending_review"].includes(row.status)) return { ...review,
     check: humanStatus(row.status), outcome: customer.erased ? "Shop copy removed" : "Check pending copies",
     headline: row.status === "proceeding_hold" ? "Erasure is on hold" : "Erasure is in progress",
@@ -159,9 +177,23 @@ function rightsScene(kind: "correction" | "export" | "erasure", state: Walkthrou
 
 export function sceneFor(chapter: Chapter, state: Walkthrough, staff?: Staff): Scene {
   if (chapter === "delivery") return deliveryScene(state);
+  if (chapter === "staff" && (state.middleware ?? state.staff_state)?.staff_access === "revoked") {
+    return { from: "Staff exports", target: "External destination", end: "external",
+      tone: "blocked", check: "Staff key revoked", outcome: "No access",
+      headline: "This staff key was permanently revoked",
+      detail: "This key cannot be reactivated. Ask the company administrator for a new key.",
+      action: "review", label: "Open DataGhor" };
+  }
   if (chapter === "staff") return staffScene(state.middleware?.delivery_consent === true, staff);
   if (chapter !== "protect") return rightsScene(chapter, state);
   const b = state.middleware?.backup;
+  if (!b && state.managedSync) return {
+    from: code(state.customer.id) + " · Customer profile", check: "Check sync selection",
+    target: "Dhaka backup", end: "vault", outcome: "Awaiting record", tone: "waiting",
+    headline: "Waiting for this customer’s record",
+    detail: "If this customer is already selected, leave sync running. This page updates automatically. Otherwise, select the customer in DataGhor.",
+    action: "review", label: "Check sync in DataGhor",
+  };
   const synced = b?.status === "synced";
   return { from: code(state.customer.id) + " · Customer profile", check: !b ? "Check field rules" : b.tokenized ? "ID tokenized" : "Record linked",
     target: "Dhaka backup", end: "vault", outcome: !b ? "Awaiting record" : "Version " + b.version + " · " + humanStatus(b.status),

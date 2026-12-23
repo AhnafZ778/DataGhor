@@ -29,6 +29,7 @@ export type Actor = {
 };
 type Session = {
   demoEnabled: boolean;
+  pairing: boolean;
   setActor: (actor: Actor | null) => void;
   actor: Actor | null;
   loading: boolean;
@@ -40,12 +41,15 @@ const Context = createContext<Session | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [actor, setActor] = useState<Actor | null>(null);
+  const [pairing, setPairing] = useState(false);
   const [demoEnabled, setDemoEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let live = true;
-    request<{ demo: boolean }>("/session/mode").then((mode) => { if (live) setDemoEnabled(mode.demo); }).catch(() => {});
+    request<{ demo: boolean; pairing?: boolean }>("/session/mode").then((mode) => {
+      if (live) { setDemoEnabled(mode.demo); setPairing(!!mode.pairing); }
+    }).catch(() => {});
     request<Actor>("/session")
       .then((session) => { if (live) setActor(session); })
       .catch(() => {})
@@ -71,7 +75,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setActor(null);
   }
 
-  return <Context.Provider value={{ actor, loading, selectRole, restoreAccount, signOut, demoEnabled, setActor }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ actor, loading, selectRole, restoreAccount, signOut, demoEnabled, pairing, setActor }}>{children}</Context.Provider>;
 }
 
 export function useSession(): Session {

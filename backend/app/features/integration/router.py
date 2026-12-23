@@ -19,11 +19,18 @@ from app.core.contracts import Role
 from app.core.health import WORKER_HEARTBEAT
 from app.core.models import Subject
 from app.features.catalog_consent.models import Dispute
-from app.features.integration.models import ExportPage, SourceJob, SourceLink, SourceScan
-from app.features.integration.observation import Observation, observe
+from app.features.gateway import Review
+from app.features.integration.models import (
+    ExportPage,
+    SourceJob,
+    SourceLink,
+    SourceScan,
+    StoreConnection,
+)
+from app.features.integration.observation import BulkDecision, Observation, StaffState, observe
 from app.features.partner_corrections.models import Correction
 from app.features.secure_access.access_keys import CompanyActor
-from app.features.secure_access.models import ExportRequest
+from app.features.secure_access.models import ApiKey, ExportRequest
 from app.features.storage_retention.services import read_key, seal_payload
 
 router = APIRouter(prefix="/integration", tags=["Source integration"])
@@ -37,6 +44,8 @@ class LinkInput(BaseModel):
 
 @router.put("/sources/{source}/customers/{subject_id}", status_code=204)
 def link_customer(source: Source, subject_id: UUID, data: LinkInput, actor: CompanyActor, db: Db):
+    if settings().pairing_secret:
+        raise HTTPException(403, "Select customers and fields on the DataGhor overview.")
     company = tenant(actor, Role.COMPANY_DEVELOPER)
     with db.begin():
         subject = subject_for_actor(db, company, subject_id, lock=True)
@@ -85,7 +94,41 @@ def source_observation(
     source: Source, subject_id: UUID, actor: CompanyActor, db: Db, response: Response,
     record_id: UUID | None = None, partner_id: UUID | None = None,
 ) -> Observation:
-    return observation(db, tenant(actor, Role.COMPANY_DEVELOPER), subject_id, response, source, record_id, partner_id)
+    company = tenant(actor, Role.COMPANY_DEVELOPER)
+    result = observation(db, company, subject_id, response, source, record_id, partner_id)
+    if source == "padma-market":
+        staff = staff_state(actor, db, response)
+        result.store_generation = staff.store_generation
+        result.staff_access = staff.staff_access
+        result.last_bulk_block = staff.last_bulk_block
+    return result
+
+
+@router.get("/walkthrough-staff")
+def staff_state(actor: CompanyActor, db: Db, response: Response) -> StaffState:
+    # Unlinked customers can also open the demo. Only the current installation's
+    # company credential can recover this store-wide counter and case reference.
+    if not settings().demo_mode:
+        raise HTTPException(404, "The walkthrough is only available in demo mode.")
+    response.headers["Cache-Control"] = "no-store"
+    company = tenant(actor, Role.COMPANY_DEVELOPER)
+    result = StaffState()
+    store = db.get(StoreConnection, company)
+    if store and store.key_ids.get("company") == str(actor.actor_id) and store.key_ids.get("staff"):
+        result.store_generation = store.generation
+        key = db.get(ApiKey, UUID(store.key_ids["staff"]))
+        if not key or key.company_id != company:
+            return result
+        result.staff_access = "revoked" if key.revoked_at else "paused" if key.paused_case_id else "active"
+        if not key.bulk_blocks:
+            return result
+        last = db.scalar(select(Review.decision).where(
+            Review.company_id == company, Review.key_id == key.id,
+            Review.decision["bulk_attempt"].as_integer().is_not(None),
+        ).order_by(Review.created_at.desc()).limit(1))
+        if last:
+            result.last_bulk_block = BulkDecision.model_validate(last)
+    return result
 
 
 @router.get("/review/{subject_id}/observation")

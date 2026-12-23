@@ -10,7 +10,7 @@ import { useSession } from "@/components/session";
 
 const base = "/secure-access";
 type Application = { company_id: string; company_name: string; state: string; trade_license: string; registration_number: string; officer_email: string };
-type KeyList = { approval: string; paid: boolean; entitlement?: string | null; plan?: string; keys: { id: string; hint: string; revoked: boolean; export_scope?: {mode: string; source: string; limit: number} | null; vault_purposes?: string[] | null }[] };
+type KeyList = { approval: string; paid: boolean; entitlement?: string | null; plan?: string; keys: { id: string; hint: string; revoked: boolean; paused_case_id?: string | null; export_scope?: {mode: string; source: string; limit: number} | null; vault_purposes?: string[] | null }[] };
 type RecordRow = { id: string; name: string; subject_id: string; masked: string[] };
 type SubjectRow = { id: string; label: string };
 type ExportRow = { id: string; state: string; created_at: string; source_collected: boolean };
@@ -34,6 +34,7 @@ function Approval() {
 }
 
 function Keys() {
+  const {pairing} = useSession();
   const result = useRead<KeyList>(base + "/keys", true);
   const action = useAction(result.reload);
   const [key, setKey] = useState("");
@@ -45,6 +46,7 @@ function Keys() {
       <p>Trade license {result.data.approval} · {result.data.entitlement === "local_fixture" ? "Local Sandbox entitlement fixture" :
         result.data.paid ? "Stripe Sandbox payment verified" : "Awaiting verified sandbox payment"}</p>
       <div className="row-actions">
+        {pairing ? <Link className="data-link" href="/">Manage Padma Market connection</Link> : <>
         <select className="feature-select" aria-label="Vault recovery scope" value={scope} onChange={(event) => setScope(event.target.value)}>
           <option value="">No vault recovery</option>
           <option value="identity_check">Recover identity data</option>
@@ -55,13 +57,14 @@ function Keys() {
           onClick={() => void action.run(async () => {
             const response = await request<{ key: string }>(base + "/keys", { method: "POST", body: JSON.stringify({ vault_purposes: scope ? [scope] : [] }) });
             setKey(response.key);
-          }, "API key issued.")}>Issue API key</button>
+          }, "API key issued.")}>Issue API key</button></>}
         <button className="data-button secondary" onClick={result.reload}>Refresh status</button>
         <Link href="/partner-corrections" className="data-link secondary">Sandbox billing</Link>
       </div>
       {key && <div className="alert"><p>Copy the new key now. The workspace will only show its last eight characters later.</p><code className="code-value">{key}</code></div>}
       {result.data.keys.map((row) => <div className="feature-row" key={row.id}>
-        <div className="row-actions"><code>…{row.hint}</code><span className="status-label">{row.revoked ? "Revoked" : "Active"}</span><span>{row.export_scope ? (row.export_scope.mode === "courier" ? "Courier · " : row.export_scope.mode === "sms" ? "SMS · " : "Staff exports · ") + row.export_scope.source + " · limit " + row.export_scope.limit : row.vault_purposes == null ? "Legacy recovery scope" : row.vault_purposes.join(", ") || "No vault recovery"}</span>
+        <div className="row-actions"><code>…{row.hint}</code><span className="status-label">{row.revoked ? "Revoked" : row.paused_case_id ? "Paused" : "Active"}</span>
+          {row.paused_case_id && <Link className="data-link secondary" href={"/?case="+row.paused_case_id+"#protection"}>Review pause</Link>}<span>{row.export_scope ? (row.export_scope.mode === "courier" ? "Courier · " : row.export_scope.mode === "sms" ? "SMS · " : "Staff exports · ") + row.export_scope.source + " · limit " + row.export_scope.limit : row.vault_purposes == null ? "Legacy recovery scope" : row.vault_purposes.join(", ") || "No vault recovery"}</span>
           {!row.revoked && <button className="data-button danger" disabled={action.busy}
             onClick={() => void action.run(() => requestNoContent(base + "/keys/" + row.id, { method: "DELETE" }), "API key revoked.")}>Revoke</button>}
         </div>

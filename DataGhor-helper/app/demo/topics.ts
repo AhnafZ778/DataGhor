@@ -79,7 +79,7 @@ export const topics: Topic[] = [
     tip: "Use the company admin billing view. Stripe Sandbox is for testing only.",
     target: "/partner-corrections", route: "POST /api/v1/partner-corrections/billing/checkout", source: "partner_corrections/billing.py · checkout" },
   { title: "Scoped keys, limits and masking", question: "Which fields can actually leave?",
-    tip: "Compare an external bulk request with one masked delivery. Supabase can add a destination check when enabled.",
+    tip: "Compare an external bulk request with one masked delivery.",
     target: "staff", route: "POST /api/v1/protection/exports", source: "incidents.py · staff_export" },
   { title: "Retries and repeated denials", question: "Does Retry create a second case?",
     tip: "Retry the same ID under Export options. A fresh request receives a new ID.",

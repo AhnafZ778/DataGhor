@@ -9,8 +9,10 @@ from app.core.overview import router as overview
 from app.features.catalog_consent import runtime as catalog_runtime
 from app.features.catalog_consent.router import router as catalog
 from app.features.incidents import router as incidents
+from app.features.integration.pairing import router as pairing
 from app.features.integration.protection import router as protection
 from app.features.integration.router import router as integration
+from app.features.integration.selection import router as selection
 from app.features.partner_corrections import runtime as partners_runtime
 from app.features.partner_corrections.router import router as partners
 from app.features.secure_access import runtime as secure_runtime
@@ -33,6 +35,8 @@ app.state.services = build_services()
 api = APIRouter(prefix="/api/v1")
 for router in (health, session, overview, catalog, storage, storage_compliance, secure, partners, integration):
     api.include_router(router)
+api.include_router(pairing)
+api.include_router(selection)
 api.include_router(incidents)
 api.include_router(protection, prefix="/integration")
 app.include_router(api)

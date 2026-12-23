@@ -35,7 +35,7 @@ export function FeatureFinder({dashboard,select,close}:{dashboard:string; select
     [t.title,t.question,t.tip,t.source,t.route].join(" ").toLowerCase().includes(q)));
   return <Sheet title="Find a feature" close={close}>
     <label className={s.search}><Search size={18}/>
-      <input type="search" aria-label="Search features" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Try consent, ID, Supabase or OTP"/>
+      <input type="search" aria-label="Search features" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Try consent, ID, Prisma or OTP"/>
     </label>
     <p role="status">{results.length ? results.length + (results.length===1 ? " matching feature" : " matching features") : "No match. Try a shorter name or clear the search."}</p>
     <div key={query} className={s.topics}>

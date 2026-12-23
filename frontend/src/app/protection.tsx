@@ -1,20 +1,28 @@
 "use client";
 
-import { ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { KeyRound, Mail, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { request } from "@/components/api";
 import { Journey } from "./journey";
 import { sources } from "@/components/legal-sources";
 import { dhakaTime, Feedback, Field, useAction, useRead } from "@/components/feature";
+import styles from "./protection.module.css";
 
+type Check = "passed" | "blocked" | "not_checked";
 type Review = {
   id: string; created_at: string; status: string; key_id: string | null; partner_id: string | null;
   decision: {
     route?: string; consent?: string; receipt?: number; reason?: string; nature?: string; source?: string; count: number | null; released: string;
     fields: string[]; destination?: string; policy?: string; limit?: number; purpose?: string;
     mask_name?: boolean; occurred_at?: string;
+    checks?: { partner: Check; consent: Check };
+    bulk_attempt?: number; bulk_limit?: number; staff_key_paused?: boolean; staff_key_revoked?: boolean;
   };
+  can_reactivate?: boolean;
+  current_staff_key?: {state: "active" | "paused" | "revoked"; blocks: number | null; limit: number};
+  alert?: { status: "pending" | "local" | "accepted" | "failed" | "disabled"; attempts: number;
+    accepted_at: string | null; inbox?: string; failure?:string; retry?:boolean; expired?:boolean };
   assessment?: { category: string; designation?: string; caps_bdt: Record<string, number>;
     review_needed: boolean; repeat_review: boolean; reported_repeat: boolean; prior_rights_cases: number } | null;
   events: { at: string; action: string; actor: string }[];
@@ -44,8 +52,104 @@ function download(id: string, name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function Case({ row, reviewer, reload, destination, selected }: {
-  row: Review; reviewer: boolean; reload: () => void; destination?: string; selected: boolean;
+function BulkBlock({row}: {row: Review}) {
+  const {decision, alert} = row;
+  if (!decision.bulk_attempt) return null;
+  if (decision.staff_key_paused && !row.can_reactivate) {
+    return <p>Original request · Block {decision.bulk_attempt} of {decision.bulk_limit}. No records were released.</p>;
+  }
+  const message = alert && {
+    pending: alert.attempts ? "Email delayed. DataGhor will retry." : "Administrator email queued…",
+    local: "Administrator email received in the local demo inbox.",
+    accepted: "Resend accepted the email. Check the administrator’s inbox for delivery.",
+    failed: alert.failure || "Email failed. Check the administrator email settings and retry.",
+    disabled: "Administrator email is off for this connection.",
+  }[alert.status];
+  return <div className={styles.block} role="status">
+    <div><KeyRound size={19} aria-hidden/><strong>Bulk export blocked · {decision.bulk_attempt} of {decision.bulk_limit}</strong>
+      {row.can_reactivate && <b>Staff key paused</b>}
+      {decision.staff_key_revoked && <b>Staff API key revoked</b>}</div>
+    {alert && <div><Mail size={19} aria-hidden/><span>{message} {alert.accepted_at && dhakaTime(alert.accepted_at)}</span>
+      {alert.inbox && <a className="data-link secondary" target="_blank" rel="noreferrer" href={alert.inbox}>Open demo inbox ↗</a>}
+    </div>}
+  </div>;
+}
+
+function watchLink(change: () => void) {
+  window.addEventListener("hashchange",change);
+  return () => window.removeEventListener("hashchange",change);
+}
+
+function recoveryLink() {
+  const url = new URL(window.location.href);
+  const proof = new URLSearchParams(url.hash.slice(1)).get("restore");
+  return proof && /^[a-f0-9]{64}$/.test(proof) ? url.searchParams.get("case")+"."+proof : "";
+}
+
+function Restore({row, reviewer, reload}: {row: Review; reviewer: boolean; reload: () => void}) {
+  const [issue, setIssue] = useState("");
+  const attempted = useRef("");
+  const resend = useAction(reload);
+  const link = useSyncExternalStore(watchLink, recoveryLink, () => "");
+  const proof = link.startsWith(row.id+".") ? link.slice(row.id.length+1) : "";
+  const ready = !reviewer && !!row.can_reactivate && !!proof && !row.alert?.expired &&
+    ["accepted","local"].includes(row.alert?.status ?? "");
+  useEffect(() => {
+    if (!ready) return;
+    function activate() {
+      if (document.visibilityState !== "visible" || window.top !== window || attempted.current === proof) return;
+      attempted.current = proof;
+      // A mail preview or GET alone cannot change access. The signed-in tab sends the proof.
+      window.history.replaceState(window.history.state,"",window.location.pathname+window.location.search+"#protection");
+      void request(base+"/reviews/"+row.id+"/reactivate",{method:"POST",body:JSON.stringify({proof})})
+        .then(reload).catch((e: Error)=>setIssue(e.message));
+    }
+    document.addEventListener("visibilitychange",activate);
+    activate();
+    return ()=>document.removeEventListener("visibilitychange",activate);
+  },[ready,proof,row.id,reload]);
+  if (!row.decision.staff_key_paused) return null;
+  if (!row.can_reactivate) {
+    const key = row.current_staff_key;
+    if (key?.state === "active") return <div role="status" className={styles.restored}>
+      <ShieldCheck size={22} aria-hidden/>
+      <strong>Staff key active</strong>
+      <span>Blocked attempts · {key.blocks} of {key.limit}</span>
+    </div>;
+    return <p role="status">{key?.state === "paused" ? "A newer case paused this key. Open the latest administrator email." :
+      key?.state === "revoked" ? "This staff key has been revoked." : "This case no longer controls the key."}</p>;
+  }
+  if (reviewer) return <p>Only the company admin can use the link in the warning email.</p>;
+  if (ready && !issue) return <p role="status">Verifying the email link and reactivating your key…</p>;
+  return <div className={styles.restore}>
+    <p>{row.alert?.expired ? "This email link expired. Request a new one." :
+      "Click Reactivate key in the latest administrator email on this computer. The button works once for 30 minutes."}</p>
+    {row.alert?.retry && <button className="data-button secondary" disabled={resend.busy}
+      onClick={()=>void resend.run(()=>request(base+"/reviews/"+row.id+"/resend",{method:"POST"}),"New email requested.")}>
+      {resend.busy ? "Requesting…" : "Resend email"}</button>}
+    <Feedback error={resend.error || (resend.message ? "" : issue)} message={resend.message}/>
+  </div>;
+}
+
+const outcomes: Record<Check, string> = { passed: "Passed", blocked: "Blocked", not_checked: "Not checked" };
+
+// Two separate decisions. A partner refusal stops the request before consent is checked.
+function Checks({ checks, reason }: { checks: { partner: Check; consent: Check }; reason: string }) {
+  const parts = [
+    { key: "partner", title: "Partner sharing check", covers: "API key, source, recipient, fields and record limit" },
+    { key: "consent", title: "Customer consent check", covers: "Every customer’s permission for this purpose" },
+  ] as const;
+  return <div className={styles.checks}>
+    {parts.map(part => <section key={part.key} data-state={checks[part.key]} aria-label={part.title}>
+      <strong>{part.title}</strong>
+      <span>{outcomes[checks[part.key]]}{checks[part.key] === "blocked" && " · " + reason}</span>
+      <small>{part.covers}</small>
+    </section>)}
+  </div>;
+}
+
+function Case({ row, reviewer, reload, destination, selected, keyActive }: {
+  row: Review; reviewer: boolean; reload: () => void; destination?: string; selected: boolean; keyActive: boolean;
 }) {
   const action = useAction(reload);
   const { decision, assessment } = row;
@@ -59,13 +163,16 @@ function Case({ row, reviewer, reload, destination, selected }: {
     }), "Case updated.");
   }
   return <details className="feature-row" open={selected || undefined}>
-    <summary>{route} · {row.status} · {reason} · {dhakaTime(row.created_at)}</summary>
+    <summary>{route} · {row.status} · {decision.staff_key_revoked ? "Staff key revoked" : reason} · {dhakaTime(row.created_at)}</summary>
+    <BulkBlock row={row}/>
+    <Restore row={row} reviewer={reviewer} reload={reload}/>
     {!decision.nature && <Journey
       start={{title:decision.source ?? route, note:route + " · " + (decision.count ?? "Unknown") + " requested"}}
       check={{title:"DataGhor", note:reason}}
       end={{title:destination ?? (decision.destination==="external"?"External destination":"Recipient"),
         note:decision.released==="yes" ? "Released to inbox" : decision.released==="no" ? "No fields released" : "Release unconfirmed"}}
       status={decision.released==="yes"?"approved":decision.released==="no"?"blocked":"waiting"}/>}
+    {decision.checks && <Checks checks={decision.checks} reason={reason}/>}
     <p>Request <code>{row.id}</code></p>
     {decision.nature && <p>Reported incident · {decision.count ?? "Unknown"} records · Released {decision.released}</p>}
     <p><strong>{decision.released === "yes" ? "Released fields" : "Requested fields"}</strong> · {decision.fields.map(label).join(", ")} {decision.policy && <> · {label(decision.purpose ?? "")} · {decision.policy}{decision.limit && <> · Limit {decision.limit}</>}{decision.mask_name && " · Name masking enabled"}</>}</p>
@@ -76,8 +183,9 @@ function Case({ row, reviewer, reload, destination, selected }: {
     <div className="row-actions">
       <button className="data-button secondary" onClick={() => download(row.id, "timeline", {
         id: row.id, status: row.status, decision, assessment, events: row.events, created_at: row.created_at,
+        email: row.alert && {status: row.alert.status, accepted_at: row.alert.accepted_at},
       })}>Download redacted timeline</button>
-      {active && row.key_id && !row.events.some(e => e.action === "Service key revoked") &&
+      {active && row.key_id && keyActive &&
         <button className="data-button danger" disabled={action.busy} onClick={() => {
           if (confirm("Revoke this service key? Future requests with it will be denied.")) respond("revoke");
         }}>Revoke service key</button>}
@@ -86,7 +194,7 @@ function Case({ row, reviewer, reload, destination, selected }: {
           if (confirm("Pause sharing with this partner for the entire company?")) respond("pause");
         }}>Pause partner</button>}
       {active && row.status === "open" && <button className="data-button secondary" disabled={action.busy}
-        onClick={() => respond("close")}>Close without notification</button>}
+        onClick={() => respond("close")}>Close without filing a notice</button>}
     </div>
     {(active || assessment) && <details>
       <summary>Statutory fine caps{assessment?.review_needed ? " · Review needed" : ""}</summary>
@@ -153,9 +261,33 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
   const [query, setQuery] = useState(initial);
   const [offset, setOffset] = useState(0);
   const [pending, setPending] = useState(false);
+  const [expanded,setExpanded] = useState(false);
   const feed = useRead<Feed>(base + "/reviews?offset=" + offset + (query ? "&request_id=" + encodeURIComponent(query) : pending ? "&pending=true" : ""), true, undefined, 5000);
   const report = useAction(feed.reload);
   const data = feed.data;
+  const selected = query && data?.rows.find(row=>row.id===query);
+  if (!expanded && selected && selected.decision.staff_key_paused) {
+    const d = selected.decision;
+    const resolved = selected.can_reactivate === false;
+    return <section id="protection" className="feature-panel" style={{overflowWrap:"anywhere",marginTop:"var(--space)"}}>
+      <h2><ShieldCheck size={19} aria-hidden/> {resolved ? "Staff key status" : "Staff export alert"}</h2>
+      <Feedback error={feed.error}/>
+      {!resolved && <>
+      <Journey start={{title:d.source ?? "Staff",note:(d.count ?? 0).toLocaleString("en")+" records requested"}}
+        check={{title:"DataGhor",note:d.reason ?? "Blocked"}}
+        end={{title:"Destination",note:"No records released"}} status="blocked"/>
+      <BulkBlock row={selected}/>
+      </>}
+      <Restore row={selected} reviewer={reviewer} reload={feed.reload}/>
+      {resolved && selected.current_staff_key?.state === "active" && <p>
+        {selected.current_staff_key.blocks === 0 ? "The counter has reset. " : ""}
+        You can use the key again. Unauthorized exports are still blocked.
+      </p>}
+      <div className="row-actions"><span>Case ID <code>{selected.id}</code></span>
+        <button className="data-button secondary" onClick={()=>setExpanded(true)}>Full case details</button>
+      </div>
+    </section>;
+  }
   return <section id="protection" className="feature-panel" style={{ overflowWrap: "anywhere", scrollMarginTop: 90, marginTop: "var(--space)" }}>
     <h2><ShieldCheck size={19} aria-hidden /> Disclosure gateway & incidents</h2>
     <Feedback error={feed.error || report.error} message={report.message} loading={feed.loading} />
@@ -220,6 +352,7 @@ export function Protection({ reviewer, initial }: { reviewer: boolean; initial: 
     </details>}
     {data?.rows.length === 0 && <p>{query ? "No matching request." : pending ? "No open cases." : "No gateway requests yet."}</p>}
     {data?.rows.filter(row=>!query || query===row.id).map(row => <Case key={row.id} row={row} reviewer={reviewer} selected={query === row.id}
+      keyActive={data.keys.some(k => k.id === row.key_id)}
       destination={data.partners.find(p => p.id === row.partner_id)?.name} reload={feed.reload} />)}
     <div className="row-actions">
       {offset > 0 && <button className="data-button secondary" onClick={() => setOffset(offset - 25)}>Previous</button>}
